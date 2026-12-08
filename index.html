@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>You Got Infected</title>
+<style>
+html,body{margin:0;height:100%;background:#071a24;display:flex;align-items:center;justify-content:center;overflow:hidden;font:16px system-ui,sans-serif}
+canvas{width:min(100vw,calc(100vh*15/11));touch-action:none;cursor:pointer}
+#hud{position:fixed;top:8px;right:8px;display:flex;gap:6px}
+button{background:#0f2f3d;color:#e8fbff;border:1px solid #3b7487;border-radius:6px;padding:6px 10px;font:inherit;cursor:pointer}
+</style></head><body>
+<canvas id="c" width="900" height="660"></canvas>
+<div id="hud"><button id="snd">Sound on</button><button id="spd">1x</button><button id="pse">Pause</button></div>
+<script src="game.js"></script>
+</body></html>
