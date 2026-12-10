@@ -33,7 +33,10 @@ const SLATE_LIP='#121d26';
 const SANS='"Plus Jakarta Sans",system-ui,-apple-system,sans-serif';
 const MONO='"JetBrains Mono",ui-monospace,SFMono-Regular,monospace';
 
-let G,speed=1,mute=false,AC,intro=false;
+let G,speed=1,mute=false,AC,intro=false,upHint=false;
+// Local-only test shortcut: ?bits=500 (ignored on any real host such as CrazyGames)
+let DEBUG_BITS=0;
+try{if(['','localhost','127.0.0.1'].includes(location.hostname))DEBUG_BITS=Math.min(9999,+new URLSearchParams(location.search).get('bits')||0);}catch(e){}
 let V={w:BW,h:BH,dpr:1,s:1,ox:0,oy:0};
 let hover={mx:-999,my:-999,sx:-999,sy:-999};
 const HH=54; // screen-pixel height of the HUD band
@@ -89,7 +92,7 @@ function sdkGameplayStop(){
  }catch(e){}
 }
 
-try{intro=!!localStorage.getItem('sti-intro');mute=localStorage.getItem('sti-mute')==='1';}catch(e){}
+try{intro=!!localStorage.getItem('sti-intro');mute=localStorage.getItem('sti-mute')==='1';upHint=!!localStorage.getItem('sti-uphint');}catch(e){}
 function sdkData(){try{const d=window.CrazyGames&&window.CrazyGames.SDK&&window.CrazyGames.SDK.data;return sdkReady&&d?d:null;}catch(e){return null;}}
 function save(k,v){
  try{localStorage.setItem(k,v);}catch(e){}
@@ -297,15 +300,15 @@ function resetState(screen='PLAY'){
   t:new Map(),foes:[],queue:[],fx:[],wave:0,fight:false,hp:100,cycles:90,
   menu:null,timer:0,shake:0,surge:0,kills:0,cleaned:0,overAt:null,
   over:null,shots:[],freeze:false,taught:false,
-  screen,tutStep:0
+  screen,tutStep:1
  };
+ if(DEBUG_BITS)G.cycles=DEBUG_BITS;
  if(screen==='PLAY')sdkGameplayStart();
  else sdkGameplayStop();
 }
 
 function enterTutorial(){
  resetState('TUTORIAL');
- G.tutStep=0;
 }
 function skipTutorial(){
  markIntroDone();
@@ -350,8 +353,21 @@ function flow(x,y,spent,n){
 }
 function spend(n,x,y){if(!n)return;G.cycles-=n;flow(x,y,true,Math.min(8,Math.ceil(n/5)));say(x,y,'−'+n,'#45d9ff');}
 function earn(n,x,y,count=Math.min(8,Math.ceil(n/4))){G.cycles+=n;flow(x,y,false,count);say(x,y,'+'+n,'#45d9ff');}
-const repairCost=t=>Math.ceil(TOW[t.k].cost/2*(1-Math.max(0,t.hp)/TOW[t.k].hp));
-const refund=t=>Math.floor(TOW[t.k].cost/2*Math.max(0,t.hp)/TOW[t.k].hp);
+const lvl=t=>t.lv||1;
+const maxHp=t=>Math.round(TOW[t.k].hp*(1+(t.k==='wall'?.5:.25)*(lvl(t)-1)));
+const dmgOf=t=>TOW[t.k].dmg*(1+.25*(lvl(t)-1));
+const slowOf=t=>(TOW[t.k].slow||0)+(lvl(t)>=3?1:0);
+const upCost=t=>lvl(t)>=3?0:Math.round(TOW[t.k].cost*(lvl(t)===1?1:1.5));
+const repairCost=t=>Math.ceil((t.paid||TOW[t.k].cost)/2*(1-Math.max(0,t.hp)/maxHp(t)));
+const refund=t=>Math.floor((t.paid||TOW[t.k].cost)/2*Math.max(0,t.hp)/maxHp(t));
+function upgrade(t){
+ if(G.fight){say(t.x,t.y,'After the wave','#ffbe3b');return sfx('error');}
+ const c=upCost(t);
+ if(G.cycles<c){say(t.x,t.y,'Not enough Bits','#ff545e');return sfx('error');}
+ const before=maxHp(t);
+ spend(c,t.x,t.y);t.paid=(t.paid||TOW[t.k].cost)+c;t.lv=lvl(t)+1;t.hp+=maxHp(t)-before;
+ burst(t.x,t.y,'#ffd45a',18);sfx('repair');
+}
 
 function field(cost){
  const d=Array(W*H).fill(Infinity),q=PCT.map(p=>[...p]);for(const [a,b] of PCT)d[a+b*W]=0;
@@ -377,16 +393,12 @@ function step(x,y,d,cost){
 function build(k,x,y){
  const T=TOW[k];
  if(G.cycles<T.cost){say(x,y,'Need '+T.cost,'#ff545e');return sfx('error');}
- G.t.set(x+y*W,{k,x,y,hp:T.hp,cd:0,sick:false,spread:0});
+ G.t.set(x+y*W,{k,x,y,hp:T.hp,lv:1,paid:T.cost,cd:0,sick:false,spread:0});
  const open=field(Infinity);
  if(PORTS.some(([a,b])=>open[a+b*W]===Infinity)){
   G.t.delete(x+y*W);say(x,y,'Keep a path open','#ff545e');return sfx('error');
  }
  spend(T.cost,x,y);burst(x,y,T.col);sfx('build',k);
- if(G.screen==='TUTORIAL'){
-  if(G.tutStep===1&&k==='scan')G.tutStep=2;
-  else if(G.tutStep===2&&k==='wall')G.tutStep=3;
- }
 }
 function remove(t,col,sound='destroy'){G.t.delete(t.x+t.y*W);burst(t.x,t.y,col,16);G.shake=.15;sfx(sound);}
 function infect(t){
@@ -465,9 +477,9 @@ function update(dt){
   if(T.splash&&!t.sick){const b={x:target.x,y:target.y};G.fx.push({shell:true,a:{x:t.x,y:t.y},b,age:0,life:.18},{ring:T.splash,x:b.x,y:b.y,age:-.18,life:.48});}
   else G.fx.push({line:[t.x,t.y,target.x,target.y],col:t.sick?'#ff47c8':T.col,life:.1});
   sfx(T.splash?'blast':'gun');
-  if(t.sick){target.hp-=T.dmg;target.hit=.1;if(target.hp<=0)remove(target,'#ff47c8');}
-  else if(T.splash){burst(target.x,target.y,T.col,12);for(const e of G.foes)if(dist(e,target)<=T.splash){hurt(e,T.dmg);if(T.slow)e.slow=T.slow;}}
-  else hurt(target,T.dmg);
+  if(t.sick){target.hp-=dmgOf(t);target.hit=.1;if(target.hp<=0)remove(target,'#ff47c8');}
+  else if(T.splash){burst(target.x,target.y,T.col,12);for(const e of G.foes)if(dist(e,target)<=T.splash){hurt(e,dmgOf(t));if(T.slow)e.slow=slowOf(t);}}
+  else hurt(target,dmgOf(t));
  }
  for(const e of G.foes)if(e.hp<=0&&!e.leaked){
   const F=FOE[e.k];G.kills++;earn(F.pay,e.x,e.y,2);burst(e.x,e.y,F.col,10);sfx('kill',e.k);
@@ -476,6 +488,7 @@ function update(dt){
  if(G.hp<=0){G.over='lost';G.hp=0;sdkGameplayStop();sfx('lose');}
  else if(!G.queue.length&&!G.foes.length){
   G.fight=false;G.shots=[];earn(15,PCX,PCY);say(PCX,PCY-1.7,'Phew, cleared!','#4de89d');
+  if(!upHint&&G.screen==='PLAY'&&[...G.t.values()].some(t=>lvl(t)<3)){upHint=true;save('sti-uphint','1');G.fx.push({x:PCX,y:PCY+2.2,vx:0,vy:-.2,col:'#ffd45a',life:3.2,text:'Tap a defense to upgrade it!'});}
   if(G.wave===WAVES.length){G.over='won';sdkGameplayStop();sfx('win');}
   else sfx('waveClear');
  }
@@ -488,10 +501,13 @@ function options(){
  const t=at(m.x,m.y);
  const list=!t?Object.entries(TOW).map(([k,T])=>({label:T.name,sub:T.cost,k,col:T.col,go:()=>build(k,m.x,m.y)}))
   :t.sick?[{label:'Delete',sub:'free',col:'#ff545e',go:()=>remove(t,'#ff545e')}]
-  :[...(repairCost(t)>0?[{label:'Repair',sub:'−'+repairCost(t),col:'#4de89d',go:()=>{
+  :[...(G.screen==='TUTORIAL'?[]:[lvl(t)>=3?{label:'Max',sub:'Level 3',col:'#8a969c',go:()=>{}}
+     :G.fight?{label:'Upgrade',sub:'After wave',col:'#8a969c',go:()=>upgrade(t)}
+     :{label:'Upgrade',sub:'−'+upCost(t),col:'#ffd45a',go:()=>upgrade(t)}]),
+   ...(repairCost(t)>0?[{label:'Repair',sub:'−'+repairCost(t),col:'#4de89d',go:()=>{
      const c=repairCost(t);
      if(G.cycles<c){say(t.x,t.y,'Not enough Bits','#ff545e');return sfx('error');}
-     spend(c,t.x,t.y);t.hp=TOW[t.k].hp;burst(t.x,t.y,'#4de89d',14);sfx('repair');}}]:[]),
+     spend(c,t.x,t.y);t.hp=maxHp(t);burst(t.x,t.y,'#4de89d',14);sfx('repair');}}]:[]),
    {label:'Sell',sub:'+'+refund(t),col:'#ffbe3b',go:()=>{earn(refund(t),t.x,t.y);remove(t,'#ffbe3b','sell');}}];
  const M=menuScale(),gap=86*M;
  const left=Math.max(8,Math.min(BW-list.length*gap-4,px(m.x)-list.length*gap/2));
@@ -575,10 +591,6 @@ cv.onpointerdown=ev=>{
  // Tutorial Screen interactions
  if(G.screen==='TUTORIAL'){
   if(hit(HB.skip,sx,sy,HB.skip.w,HB.skip.h)){skipTutorial();return;}
-  if(G.tutStep===0){
-   if(hitT(TUT_NEXT_BTN,mx,my)){G.tutStep=1;sfx('click');}
-   return;
-  }
  }
 
  // Play HUD controls
@@ -599,7 +611,7 @@ cv.onpointerdown=ev=>{
  if(!inside(x,y)){G.menu=null;return;}
 
  if(PORTS.some(p=>p[0]===x&&p[1]===y)){
-  if(G.screen==='TUTORIAL'&&G.tutStep<3)return;
+  if(G.screen==='TUTORIAL'&&!tutPlan().done)return;
   if(!G.fight&&activePorts().some(p=>p[0]===x&&p[1]===y))startWave();
   return;
  }
@@ -1090,48 +1102,34 @@ function drawPaths(now,bright=false){
 }
 
 // Character-led tutorial across all steps (no currency explanation step)
-function drawTutorial(now){
- // Step 0: Character spotlights the infected server and virus path
- if(G.tutStep===0){
-  const sx=px(0),sy=py(2),sr=58;
-  g.save();
-  g.fillStyle='rgba(5,10,14,0.68)';
-  g.beginPath();
-  g.rect(-V.ox/V.s-2,-V.oy/V.s-2,V.w/V.s+4,V.h/V.s+4);
-  g.arc(sx,sy,sr,0,7);
-  g.fill('evenodd');
-
-  drawPaths(now,true);
-  server(0,2,now);
-  g.lineWidth=3.5;circle(sx,sy,sr,'#ffbe3b');
-  drawPointerArrow(sx,sy+4,now);
-  g.restore();
-
-  // Character-led speech bar at bottom
-  pcDraw(62,658,.46,now,{p:0,calm:true});
-  panel(112,626,742,72,'#4de89d',SLATE_TOP,SLATE_LIP,12,false);
-  text('Viruses sneak in from this server.',134,650,'#f2f7fa',15.5,false,'left');
-  text('Please keep them away from me!',134,674,'#b8cfd8',14.5,false,'left');
-
-  const nHov=hitT(TUT_NEXT_BTN,hover.mx,hover.my);
-  panel(TUT_NEXT_BTN.x,TUT_NEXT_BTN.y,TUT_NEXT_BTN.w,TUT_NEXT_BTN.h,'#4de89d','#1f6b4e','#103a2a',8,false,nHov);
-  text('Next ▸',TUT_NEXT_BTN.x+TUT_NEXT_BTN.w/2,TUT_NEXT_BTN.y+19+(nHov?-1:0),'#fff',14.5);
-  return;
- }
-
- // Steps 1..3: Interactive character-led building practice
- const all=[...G.t.values()],gun=all.find(t=>t.k==='scan');
- let x=2,y=3,msg='Tap here and build a Gun to protect me!';
- if(G.tutStep>=2&&gun){
-  const wall=all.some(t=>t.k==='wall');
-  if(!wall&&G.tutStep===2){
-   [x,y]=[[0,1],[1,0],[-1,0],[0,-1]].map(([a,b])=>[gun.x+a,gun.y+b]).find(([a,b])=>inside(a,b)&&!at(a,b)&&!PORTS.some(p=>p[0]===a&&p[1]===b)&&!inPC(a,b))||[gun.x,gun.y];
-   msg='Nice! Add a Wall beside it for extra range.';
-  }else{
-   [x,y]=PORTS[0];
-   msg="You're doing great! Tap the server to begin.";
+// The tutorial reads the board each frame, so any build order works and nothing can stall.
+function tutPlan(){
+ const all=[...G.t.values()].filter(t=>!t.sick),sh=all.filter(t=>TOW[t.k].range),walls=all.filter(t=>t.k==='wall');
+ const dd=field(0),onPath=new Set();
+ {let q=PORTS[0],f=field(FOE.bug.wall);
+  for(let i=0;i<40&&!inPC(q[0],q[1]);i++){onPath.add(q[0]+q[1]*W);const n=step(q[0],q[1],f,FOE.bug.wall);if(!n)break;q=n;}}
+ const free=(a,b)=>inside(a,b)&&!at(a,b)&&!PORTS.some(o=>o[0]===a&&o[1]===b)&&!inPC(a,b);
+ const nb=t=>D.map(([a,b])=>[t.x+a,t.y+b]).filter(([a,b])=>free(a,b));
+ const pick=(list,front)=>{const sc=([a,b])=>front?(onPath.has(a+b*W)?100:0)+dd[a+b*W]:-dd[a+b*W];return list.sort((u,v)=>sc(v)-sc(u))[0];};
+ if(sh.length){
+  const near=(a,b)=>Math.abs(a.x-b.x)+Math.abs(a.y-b.y)===1;
+  const w=walls.find(w=>sh.some(t=>near(t,w)));
+  if(w){
+   const t=sh.find(t=>near(t,w)),front=dd[w.x+w.y*W]>dd[t.x+t.y*W];
+   return {done:true,at:PORTS[0],msg:[front?"You're doing great! Tap the server to begin.":'Walls work best in front. Tap the server to begin!']};
   }
+  const spot=pick(nb(sh[0]),true)||[sh[0].x,sh[0].y];
+  return {at:spot,msg:[walls.length?'Place the Wall right next to your defense.':'Add a Wall in front. It shields my defense and boosts its range!']};
  }
+ if(walls.length){
+  const spot=pick(nb(walls[0]),false)||[walls[0].x,walls[0].y];
+  return {at:spot,msg:['Good thinking! Now add a defense right behind it.']};
+ }
+ return {at:[2,3],msg:['Viruses sneak in from that server.','Tap here and build a defense to protect me!'],first:true};
+}
+
+function drawTutorial(now){
+ const P=tutPlan(),[x,y]=P.at;
  if(!G.menu){
   g.save();
   g.fillStyle='rgba(5,10,14,0.58)';g.beginPath();
@@ -1141,9 +1139,18 @@ function drawTutorial(now){
   drawPointerArrow(px(x),py(y),now);
   g.restore();
  }
+ if(P.first){
+  g.save();g.lineWidth=3;circle(px(PORTS[0][0]),py(PORTS[0][1]),34+Math.sin(now/220)*4,'#ffbe3b');g.restore();
+ }
  pcDraw(62,658,.46,now,{p:0,calm:true});
- panel(112,636,640,46,'#4de89d',SLATE_TOP,SLATE_LIP,10);
- text(msg,432,659,'#f2f7fa',15.5);
+ if(P.msg.length>1){
+  panel(112,626,742,72,'#4de89d',SLATE_TOP,SLATE_LIP,12,false);
+  text(P.msg[0],134,650,'#f2f7fa',15.5,false,'left');
+  text(P.msg[1],134,674,'#b8cfd8',14.5,false,'left');
+ }else{
+  panel(112,636,640,46,'#4de89d',SLATE_TOP,SLATE_LIP,10);
+  text(P.msg[0],432,659,'#f2f7fa',15.5);
+ }
 }
 
 // Retro Cream CRT Hardware Console Pause Menu (matches game toybox hardware art style)
@@ -1375,9 +1382,15 @@ function draw(now){
     g.setLineDash([]);
    }
   }
-  if(t.hp<T.hp){
+  const lv=lvl(t);
+  if(lv>1&&!t.sick){
+   if(lv>=3){g.lineWidth=2.5;circle(x,y,27,'#ffd45a');g.lineWidth=3;}
+   for(let i=0;i<lv;i++)ball(x-(lv-1)*5+i*10,y-26,3.4,'#ffd45a');
+  }
+  const mh=maxHp(t);
+  if(t.hp<mh){
    g.fillStyle=INK;g.fillRect(x-21,y+23,42,6);
-   g.fillStyle='#ff545e';g.fillRect(x-20,y+24,40*Math.max(0,t.hp)/T.hp,4);
+   g.fillStyle='#ff545e';g.fillRect(x-20,y+24,40*Math.max(0,t.hp)/mh,4);
   }
  }
 
@@ -1500,6 +1513,10 @@ for(const ev of ['pointerdown','keydown'])window.addEventListener(ev,()=>{try{if
 let last=0;
 function loop(now){
  const dt=Math.min(.05,(now-last)/1000);last=now;
+if(G.screen==='TUTORIAL'&&!G.fight&&!tutPlan().done){
+  const hasSh=[...G.t.values()].some(t=>TOW[t.k].range),need=hasSh?5:40;
+  if(G.cycles<need)G.cycles=need;
+ }
  if((G.screen==='PLAY'||G.screen==='TUTORIAL')&&!G.freeze){
   for(let i=0;i<speed;i++){
    if(G.screen==='PLAY'&&G.fight&&!G.over)update(dt);
