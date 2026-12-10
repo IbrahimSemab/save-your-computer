@@ -126,7 +126,7 @@ function sfx(name,arg){
  try{
   initAudio();
   const nowMs=performance.now();
-  const limits={gun:42,kill:45,spit:70,blast:85,nav:25};
+  const limits={gun:42,kill:45,spit:70,blast:85,infect:120,nav:25};
   if(limits[name]){
    if(SFX_CD[name]&&nowMs-SFX_CD[name]<limits[name])return;
    SFX_CD[name]=nowMs;
@@ -222,9 +222,21 @@ function sfx(name,arg){
    tone(560*p,250*p,.11,'triangle',.08,.065,1200);
    noise(.08,1300,3.5,'bandpass',.08,0,620);
   }else if(name==='infect'){
-   tone(460,190,.16,'sawtooth',.1,0,1400);
-   tone(345,135,.18,'square',.06,.08,950);
-   noise(.14,2400,1.8,'bandpass',.11,.02,700);
+   // Distinct high-clarity cyber-breach tritone alert + FM viral corruption warble
+   noise(.03,4200,2.4,'bandpass',.14,0,2200);
+   tone(1396.9,1396.9,.07,'triangle',.16,0,4200);
+   tone(2093,2093,.06,'sine',.09,0);
+   tone(987.77,987.77,.075,'triangle',.16,.085,3600);
+   tone(1480,1480,.065,'sine',.08,.085);
+   tone(1396.9,1396.9,.07,'triangle',.16,.17,4200);
+   const st=t0+.24,dur=.24,o=AC.createOscillator(),lfo=AC.createOscillator(),lg=AC.createGain(),g0=AC.createGain(),fl=AC.createBiquadFilter();
+   o.type='sawtooth';o.frequency.setValueAtTime(720,st);o.frequency.exponentialRampToValueAtTime(320,st+dur);
+   lfo.type='sine';lfo.frequency.setValueAtTime(28,st);lg.gain.setValueAtTime(85,st);
+   lfo.connect(lg);lg.connect(o.frequency);
+   fl.type='bandpass';fl.frequency.setValueAtTime(1100,st);fl.Q.value=1.2;
+   g0.gain.setValueAtTime(.0001,st);g0.gain.linearRampToValueAtTime(.17,st+.012);g0.gain.exponentialRampToValueAtTime(.0008,st+dur);
+   o.connect(fl);fl.connect(g0);g0.connect(MASTER);
+   o.start(st);lfo.start(st);o.stop(st+dur+.01);lfo.stop(st+dur+.01);
   }else if(name==='clean'){
    noise(.12,3200,1.2,'highpass',.07,0,6500);
    [587.33,739.99,880,1174.66].forEach((f,idx)=>tone(f,f,.16,'sine',.095,idx*.042));
