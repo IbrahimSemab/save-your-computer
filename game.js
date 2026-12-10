@@ -1447,8 +1447,9 @@ function draw(now){
 
  if(G.screen==='TUTORIAL')drawTutorial(now);
 
- for(const o of (G.over||G.screen==='PAUSE'||(G.screen==='TUTORIAL'&&G.tutStep<1))?[]:options()){
-  const hov=hit(o,hover.mx,hover.my,80*o.sc,68*o.sc),o0=o;o={...o,x:0,y:0};
+ for(const o0 of (G.over||G.screen==='PAUSE'||(G.screen==='TUTORIAL'&&G.tutStep<1))?[]:options()){
+  let o=o0;
+  const hov=hit(o0,hover.mx,hover.my,80*o0.sc,68*o0.sc);o={...o0,x:0,y:0};
   g.save();g.translate(o0.x,o0.y);g.scale(o0.sc,o0.sc);
   panel(o.x,o.y,80,68,o.col,SLATE_TOP,SLATE_LIP,10,false,hov);
   const dy=hov?-1:0;
