@@ -4,12 +4,12 @@ const inPC=(x,y)=>x>=7&&x<=8&&y>=4&&y<=5;
 const TOW={
  wall:{name:'Wall',cost:5,clean:3,hp:90,col:'#849ca8'},
  scan:{name:'Gun',cost:25,clean:12,hp:60,col:'#45d9ff',range:2.8,dmg:8,cd:.4},
- blast:{name:'Blaster',cost:50,clean:25,hp:70,col:'#ff9f38',range:2.5,dmg:16,cd:1.5,splash:1.1}
+ blast:{name:'Blaster',cost:40,clean:20,hp:70,col:'#ff9f38',range:2.5,dmg:28,cd:1.5,splash:1.1,slow:2}
 };
 const FOE={
  bug:{hp:28,sp:1.5,dps:6,wall:12,pay:4,hit:5,col:'#ff545e',r:11},
  worm:{hp:80,sp:1.1,dps:6,wall:12,pay:9,hit:8,col:'#ff47c8',r:11},
- brute:{hp:190,sp:.7,dps:24,wall:2,pay:15,hit:20,col:'#f08c2b',r:19}
+ brute:{hp:190,sp:.7,dps:24,wall:2,pay:15,hit:15,col:'#f08c2b',r:19}
 };
 const WAVES=[
  {bug:7},
@@ -21,7 +21,7 @@ const WAVES=[
  {bug:28,worm:9,brute:7},
  {bug:34,worm:12,brute:11}
 ];
-const TOUGH=[1,1.15,1.35,1.6,1.9,2.2,2.8,3.4];
+const TOUGH=[1,1.15,1.3,1.5,1.75,2,2.5,3];
 
 // Theme constants: Chunky Retro-Hardware Toybox
 const INK='#081219';
@@ -406,7 +406,7 @@ function update(dt){
   G.foes.push({k,x,y,tx:x,ty:y,hp,max:hp,flash:0,cool:1,spits:2,wait:0});G.timer=.7;burst(x,y,FOE[k].col,5);
  }
  for(const e of G.foes){
-  const F=FOE[e.k];e.flash-=dt;
+  const F=FOE[e.k];e.flash-=dt;e.slow=(e.slow||0)-dt;
   if(e.hp<=0)continue;
   if(e.k==='worm'){
    e.cool-=dt;e.wait-=dt;
@@ -434,7 +434,7 @@ function update(dt){
    }
    e.tx=nx;e.ty=ny;
   }
-  const a=e.tx-e.x,b=e.ty-e.y,l=Math.hypot(a,b),m=F.sp*dt;
+  const a=e.tx-e.x,b=e.ty-e.y,l=Math.hypot(a,b),m=F.sp*(e.slow>0?.5:1)*dt;
   if(l<=m){e.x=e.tx;e.y=e.ty;}else{e.x+=a/l*m;e.y+=b/l*m;}
  }
  for(const q of G.shots){
@@ -458,7 +458,7 @@ function update(dt){
   else G.fx.push({line:[t.x,t.y,target.x,target.y],col:t.sick?'#ff47c8':T.col,life:.1});
   sfx(T.splash?'blast':'gun');
   if(t.sick){target.hp-=T.dmg;target.hit=.1;if(target.hp<=0)remove(target,'#ff47c8');}
-  else if(T.splash){burst(target.x,target.y,T.col,12);for(const e of G.foes)if(dist(e,target)<=T.splash)hurt(e,T.dmg);}
+  else if(T.splash){burst(target.x,target.y,T.col,12);for(const e of G.foes)if(dist(e,target)<=T.splash){hurt(e,T.dmg);if(T.slow)e.slow=T.slow;}}
   else hurt(target,T.dmg);
  }
  for(const e of G.foes)if(e.hp<=0&&!e.leaked){
@@ -467,7 +467,7 @@ function update(dt){
  G.foes=G.foes.filter(e=>e.hp>0);
  if(G.hp<=0){G.over='lost';G.hp=0;sdkGameplayStop();sfx('lose');}
  else if(!G.queue.length&&!G.foes.length){
-  G.fight=false;G.shots=[];earn(15,PCX,PCY);say(PCX,PCY-1.7,'Wave cleared','#4de89d');
+  G.fight=false;G.shots=[];earn(15,PCX,PCY);say(PCX,PCY-1.7,'Phew, cleared!','#4de89d');
   if(G.wave===WAVES.length){G.over='won';sdkGameplayStop();sfx('win');}
   else sfx('waveClear');
  }
@@ -1093,26 +1093,26 @@ function drawTutorial(now){
   // Character-led speech bar at bottom
   pcDraw(62,658,.46,now,{p:0,calm:true});
   panel(112,626,742,72,'#4de89d',SLATE_TOP,SLATE_LIP,12,false);
-  text('Viruses spawn from this red server and follow',134,650,'#f2f7fa',15.5,false,'left');
-  text('the glowing path straight toward me!',134,674,'#b8cfd8',14.5,false,'left');
+  text('Viruses sneak in from this server.',134,650,'#f2f7fa',15.5,false,'left');
+  text('Please keep them away from me!',134,674,'#b8cfd8',14.5,false,'left');
 
   const nHov=hit(TUT_NEXT_BTN,hover.mx,hover.my,TUT_NEXT_BTN.w,TUT_NEXT_BTN.h);
   panel(TUT_NEXT_BTN.x,TUT_NEXT_BTN.y,TUT_NEXT_BTN.w,TUT_NEXT_BTN.h,'#4de89d','#1f6b4e','#103a2a',8,false,nHov);
-  text('Build ▸',TUT_NEXT_BTN.x+TUT_NEXT_BTN.w/2,TUT_NEXT_BTN.y+19+(nHov?-1:0),'#fff',14.5);
+  text('Next ▸',TUT_NEXT_BTN.x+TUT_NEXT_BTN.w/2,TUT_NEXT_BTN.y+19+(nHov?-1:0),'#fff',14.5);
   return;
  }
 
  // Steps 1..3: Interactive character-led building practice
  const all=[...G.t.values()],gun=all.find(t=>t.k==='scan');
- let x=2,y=3,msg='1/3  Tap the glowing tile and build a Gun to shoot viruses!';
+ let x=2,y=3,msg='Tap here and build a Gun to protect me!';
  if(G.tutStep>=2&&gun){
   const wall=all.some(t=>t.k==='wall');
   if(!wall&&G.tutStep===2){
    [x,y]=[[0,1],[1,0],[-1,0],[0,-1]].map(([a,b])=>[gun.x+a,gun.y+b]).find(([a,b])=>inside(a,b)&&!at(a,b)&&!PORTS.some(p=>p[0]===a&&p[1]===b)&&!inPC(a,b))||[gun.x,gun.y];
-   msg='2/3  Build a Wall beside it. Walls boost Gun range!';
+   msg='Nice! Add a Wall beside it for extra range.';
   }else{
    [x,y]=PORTS[0];
-   msg='3/3  Awesome! Tap the red server to start Wave 1.';
+   msg="You're doing great! Tap the server to begin.";
   }
  }
  if(!G.menu){
@@ -1242,11 +1242,11 @@ function ending(now){
  panel(215,44,470,594,col,SLATE_TOP,SLATE_LIP,14,true);
  pcDraw(450,152,1.3,now,{p:lost?1:0,mood:lost?'dead':'win'});
  if(!lost)for(let i=0;i<6;i++){const u=(now/1200+i/6)%1;text('♥',450+(i%2?1:-1)*(95+i*7),216-u*140,`rgba(255,143,163,${1-u})`,22);}
- text(lost?lab+' is infected.':lab+' is safe!',450,260,col,30);
- (lost?['Your files were corrupted.','Malware took over your system.']:['All virus waves neutralized.','Your system and files are completely clean!']).forEach((l,i)=>text(l,450,300+i*26,'#d5e6ec',16.5));
- [['Waves survived',(lost?G.wave-1:G.wave)+' / '+WAVES.length],['Viruses destroyed',G.kills],['Infections cleaned',G.cleaned],['PC infection',Math.round(100-G.hp)+'%']].forEach(([a,b],i)=>{
-  text(a,275,382+i*40,'#b8cfd8',17,false,'left');
-  text(b,625,382+i*40,'#fff',21,true,'right');
+ text(lost?"Oh no, I'm infected!":'You saved me!',450,260,col,30);
+ text(lost?"Don't give up. Let's try again!":'Thank you! The viruses are gone.',450,302,'#d5e6ec',17);
+ [['Waves survived',(lost?G.wave-1:G.wave)+' / '+WAVES.length],['Viruses destroyed',G.kills],['Infections cleaned',G.cleaned]].forEach(([a,b],i)=>{
+  text(a,275,372+i*42,'#b8cfd8',17,false,'left');
+  text(b,625,372+i*42,'#fff',21,true,'right');
  });
  const pHov=hit(AGAIN_PLAY,hover.mx,hover.my,AGAIN_PLAY.w,AGAIN_PLAY.h);
  panel(AGAIN_PLAY.x,AGAIN_PLAY.y,AGAIN_PLAY.w,AGAIN_PLAY.h,col,'#1f6b4e','#103a2a',11,false,pHov);
@@ -1275,8 +1275,13 @@ function drawTopHud(){
  const next=WAVES[G.fight?G.wave-1:G.wave];
  if(next){
   panel(295,8,310,48,'#ff545e',SLATE_TOP,SLATE_LIP,10,true);
-  text('Wave '+(G.fight?G.wave:G.wave+1)+' of '+WAVES.length,450,22,'#fff',14);
-  text(Object.entries(next).map(([k,n])=>n+' '+k+(n>1?'s':'')).join('  ·  '),450,41,'#ffb8bd',12.5);
+  text('Wave '+(G.fight?G.wave:G.wave+1)+'/'+WAVES.length,450,21,'#fff',14);
+  const es=Object.entries(next),cw=64,x0=450-es.length*cw/2+cw/2,tn=performance.now();
+  es.forEach(([k,n],i)=>{
+   const cx=x0+i*cw;
+   g.save();g.translate(cx-13,42);g.scale(.4,.4);foe({k,x:0,y:0,tx:0,ty:0,hp:1,max:1,wait:0},0,0,FOE[k].col,tn);g.restore();
+   text('×'+n,cx+11,42,'#ffb8bd',14,true);
+  });
  }
 
  // Icon-only Pause button (no text label, no Sound button on main screen)
@@ -1353,13 +1358,14 @@ function draw(now){
  for(const e of G.foes){
   const F=FOE[e.k],x=px(e.x),y=py(e.y),col=e.flash>0?'#fff':F.col;
   foe(e,x,y,col,now);
+  if(e.slow>0){g.save();g.lineWidth=2.5;g.strokeStyle='#7fe8ff';g.setLineDash([5,6]);g.lineDashOffset=-now/40;g.beginPath();g.arc(x,y,F.r+8,0,7);g.stroke();g.restore();}
   g.fillStyle=INK;g.fillRect(x-16,y-35,32,5);
   g.fillStyle='#4de89d';g.fillRect(x-15,y-34,30*e.hp/e.max,3);
  }
 
  if(!G.over)for(const [x,y] of activePorts()){
   server(x,y,now);
-  if(!G.fight&&G.screen==='PLAY'){
+  if(!G.fight&&G.screen==='PLAY'&&x===PORTS[0][0]&&y===PORTS[0][1]){
    const tx=x?px(x)-32:px(x)+32;
    panel(tx-48,py(y)-64,96,26,'#ff545e',SLATE_TOP,SLATE_LIP,7);
    text('Tap to start',tx,py(y)-51,'#fff',12);
@@ -1367,8 +1373,8 @@ function draw(now){
  }
  if(!G.fight&&G.wave===1&&G.screen==='PLAY'){
   const [x,y]=PORTS[1];
-  panel(px(x)-174,py(y)+28,200,26,'#ffbe3b',SLATE_TOP,SLATE_LIP,7);
-  text('New portal opening!',px(x)-74,py(y)+41,'#ffbe3b',13);
+  panel(px(x)-64,py(y)-64,56,26,'#ffbe3b',SLATE_TOP,SLATE_LIP,7);
+  text('New!',px(x)-36,py(y)-51,'#ffbe3b',13);
  }
 
  for(const f of G.fx){
@@ -1406,7 +1412,7 @@ function draw(now){
    const boost=besideWall(t),r=(TOW[t.k].range+(boost?.5:0))*S,x=px(t.x),y=py(t.y);
    circle(x,y,r,boost?'#ffbe3b1a':'#ffffff10',true);
    g.lineWidth=2.5;circle(x,y,r,boost?'#ffbe3b':'#eae4d599');
-   if(boost)text('Wall boost +0.5',x+(t.x>11?-92:92),y,'#ffbe3b',13);
+   if(boost)text('+Range',x+(t.x>11?-92:92),y,'#ffbe3b',13);
   }
  }
  g.restore();
@@ -1417,7 +1423,7 @@ function draw(now){
   drawTutorial(now);
   const sHov=hit(SKIP_TUT_BTN,hover.mx,hover.my,SKIP_TUT_BTN.w,SKIP_TUT_BTN.h);
   panel(SKIP_TUT_BTN.x,SKIP_TUT_BTN.y,SKIP_TUT_BTN.w,SKIP_TUT_BTN.h,'#ffbe3b',CASE_TOP,CASE_LIP,9,false,sHov);
-  text('Skip Tutorial',SKIP_TUT_BTN.x+SKIP_TUT_BTN.w/2,SKIP_TUT_BTN.y+22+(sHov?-1:0),INK,14.5);
+  text('Skip',SKIP_TUT_BTN.x+SKIP_TUT_BTN.w/2,SKIP_TUT_BTN.y+22+(sHov?-1:0),INK,14.5);
  }
 
  for(const o of (G.over||G.screen==='PAUSE'||(G.screen==='TUTORIAL'&&G.tutStep<1))?[]:options()){
@@ -1442,8 +1448,7 @@ function draw(now){
   fullRect('rgba(5,10,14,0.72)');
   pcDraw(90,116,.5,now,{p:.5,mood:3});
   panel(150,80,640,58,'#ff47c8',SLATE_TOP,SLATE_LIP,11,true);
-  text('Eek! Something got infected!',470,98,'#fff',19);
-  text('Tap the shield to clean it before it spreads.',470,121,'#ffb8ef',15);
+  text("Eek, infected! Tap the shield to clean it.",470,109,'#fff',19);
  }
 
  if(!G.over&&G.screen==='PLAY')for(const c of cleanButtons())cleanBadge(c,now);
