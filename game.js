@@ -1,6 +1,6 @@
-const W=15,H=11,S=60,HUD_H=64,BW=W*S,BH=HUD_H+H*S,cv=document.getElementById('c'),g=cv.getContext('2d');
-const D=[[1,0],[-1,0],[0,1],[0,-1]],PCX=7.5,PCY=4.5,PCT=[[7,4],[8,4],[7,5],[8,5]],PORTS=[[0,2],[14,8]];
-const inPC=(x,y)=>x>=7&&x<=8&&y>=4&&y<=5;
+const W=21,H=11,S=60,HUD_H=64,BW=W*S,BH=HUD_H+H*S,cv=document.getElementById('c'),g=cv.getContext('2d');
+const D=[[1,0],[-1,0],[0,1],[0,-1]],PCX=10.5,PCY=4.5,PCT=[[10,4],[11,4],[10,5],[11,5]],PORTS=[[3,2],[17,8],[0,8],[20,2]],UOFF=(W*S-900)/2,REGION_END=[4,8];
+const inPC=(x,y)=>x>=10&&x<=11&&y>=4&&y<=5;
 const TOW={
  wall:{name:'Wall',cost:5,clean:3,hp:90,col:'#849ca8'},
  scan:{name:'Gun',cost:25,clean:12,hp:60,col:'#45d9ff',range:2.8,dmg:8,cd:.4},
@@ -19,9 +19,13 @@ const WAVES=[
  {bug:16,worm:5,brute:2},
  {bug:20,worm:6,brute:5},
  {bug:28,worm:9,brute:7},
- {bug:34,worm:12,brute:11}
+ {bug:34,worm:12,brute:11},
+ {bug:36,worm:14,brute:12},
+ {bug:40,worm:16,brute:14},
+ {bug:44,worm:18,brute:16},
+ {bug:48,worm:20,brute:18}
 ];
-const TOUGH=[1,1.15,1.3,1.5,1.75,2,2.5,3];
+const TOUGH=[1,1.1,1.2,1.3,1.45,1.6,1.8,2,2.2,2.45,2.7,3];
 
 // Theme constants: Chunky Retro-Hardware Toybox
 const INK='#081219';
@@ -35,8 +39,8 @@ const MONO='"JetBrains Mono",ui-monospace,SFMono-Regular,monospace';
 
 let G,speed=1,mute=false,AC,intro=false,upHint=false;
 // Local-only test shortcut: ?bits=500 (ignored on any real host such as CrazyGames)
-let DEBUG_BITS=0;
-try{if(['','localhost','127.0.0.1'].includes(location.hostname))DEBUG_BITS=Math.min(9999,+new URLSearchParams(location.search).get('bits')||0);}catch(e){}
+let DEBUG_BITS=0,DEBUG_REGION=1;
+try{if(['','localhost','127.0.0.1'].includes(location.hostname)){const q=new URLSearchParams(location.search);DEBUG_BITS=Math.min(9999,+q.get('bits')||0);DEBUG_REGION=Math.max(1,Math.min(3,+q.get('region')||1));}}catch(e){}
 let V={w:BW,h:BH,dpr:1,s:1,ox:0,oy:0};
 let hover={mx:-999,my:-999,sx:-999,sy:-999};
 const HH=54; // screen-pixel height of the HUD band
@@ -105,7 +109,7 @@ function markIntroDone(){
  save('sti-intro','1');
 }
 
-const at=(x,y)=>G.t.get(x+y*W),inside=(x,y)=>x>=0&&y>=0&&x<W&&y<H;
+const at=(x,y)=>G.t.get(x+y*W),inside=(x,y)=>x>=G.xl&&x<=G.xr&&y>=0&&y<H;
 const px=v=>v*S+S/2,py=v=>HUD_H+v*S+S/2,dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 
 // Multi-layered Web Audio Sound Engine (tactile hardware switches, plasma/laser FX, viral alerts, PC voice)
@@ -300,13 +304,40 @@ function resetState(screen='PLAY'){
   t:new Map(),foes:[],queue:[],fx:[],wave:0,fight:false,hp:100,cycles:90,
   menu:null,timer:0,shake:0,surge:0,kills:0,cleaned:0,overAt:null,
   over:null,shots:[],freeze:false,taught:false,
-  screen,tutStep:1
+  screen,tutStep:1,
+  xl:3,xr:17,region:1,first:Math.random()<.5?'l':'r',newPort:null,unlockAt:0,unlockSide:null,cp:null
  };
  if(DEBUG_BITS)G.cycles=DEBUG_BITS;
+ G.cp=snap();
  if(screen==='PLAY')sdkGameplayStart();
  else sdkGameplayStop();
 }
 
+function snap(){return {t:[...G.t.values()].map(t=>({...t})),cycles:G.cycles,wave:G.wave,region:G.region,xl:G.xl,xr:G.xr,kills:G.kills,cleaned:G.cleaned,taught:G.taught};}
+function retryRegion(){
+ const c=G.cp,first=G.first;
+ resetState('PLAY');
+ G.first=first;G.cp=c;
+ G.t=new Map(c.t.map(t=>[t.x+t.y*W,{...t,sick:false,spread:0,hit:0,cd:0}]));
+ for(const t of G.t.values())t.hp=maxHp(t);
+ Object.assign(G,{cycles:c.cycles,wave:c.wave,region:c.region,xl:c.xl,xr:c.xr,kills:c.kills,cleaned:c.cleaned,taught:c.taught});
+}
+function setRegion(r){
+ G.region=r;G.wave=(r-1)*4;
+ if(r>=2){if(G.first==='l')G.xl=0;else G.xr=20;}
+ if(r>=3){G.xl=0;G.xr=20;}
+ G.taught=true;G.cp=snap();
+}
+function expand(){
+ const side=G.region===1?G.first:(G.first==='l'?'r':'l');
+ if(side==='l'){G.xl=0;G.newPort=2;}else{G.xr=20;G.newPort=3;}
+ G.region++;G.unlockAt=performance.now();G.unlockSide=side;
+ G.hp=100;G.freeze=false;
+ for(const t of G.t.values()){t.sick=false;t.spread=0;t.hp=maxHp(t);}
+ earn(30,PCX,PCY);
+ G.fx.push({x:PCX,y:PCY+2.1,vx:0,vy:-.15,col:'#4de89d',life:4,text:'New area unlocked!'},{x:PCX,y:PCY+2.8,vx:0,vy:-.15,col:'#ffbe3b',life:4,text:'Careful, another server woke up.'});
+ G.cp=snap();
+}
 function enterTutorial(){
  resetState('TUTORIAL');
 }
@@ -395,7 +426,7 @@ function build(k,x,y){
  if(G.cycles<T.cost){say(x,y,'Need '+T.cost,'#ff545e');return sfx('error');}
  G.t.set(x+y*W,{k,x,y,hp:T.hp,lv:1,paid:T.cost,cd:0,sick:false,spread:0});
  const open=field(Infinity);
- if(PORTS.some(([a,b])=>open[a+b*W]===Infinity)){
+ if(openPorts().some(([a,b])=>open[a+b*W]===Infinity)){
   G.t.delete(x+y*W);say(x,y,'Keep a path open','#ff545e');return sfx('error');
  }
  spend(T.cost,x,y);burst(x,y,T.col);sfx('build',k);
@@ -414,7 +445,7 @@ function startWave(){
  list.sort(()=>Math.random()-.5);
  speed=1;markIntroDone();
  G.screen='PLAY';
- G.queue=list;G.fight=true;G.timer=0;G.menu=null;
+ G.queue=list;G.fight=true;G.timer=0;G.menu=null;G.newPort=null;
  sdkGameplayStart();
  sfx('waveStart');
 }
@@ -422,7 +453,7 @@ function hurt(e,n){e.hp-=n;e.flash=.08;}
 function update(dt){
  G.timer-=dt;
  if(G.queue.length&&G.timer<=0){
-  const k=G.queue.pop(),[x,y]=PORTS[G.wave<2?0:G.queue.length%2],hp=FOE[k].hp*TOUGH[G.wave-1];
+  const k=G.queue.pop(),[x,y]=spawnPort(),hp=FOE[k].hp*TOUGH[G.wave-1];
   G.foes.push({k,x,y,tx:x,ty:y,hp,max:hp,flash:0,cool:1,spits:2,wait:0});G.timer=.7;burst(x,y,FOE[k].col,5);
  }
  for(const e of G.foes){
@@ -490,7 +521,7 @@ function update(dt){
   G.fight=false;G.shots=[];earn(15,PCX,PCY);say(PCX,PCY-1.7,'Phew, cleared!','#4de89d');
   if(!upHint&&G.screen==='PLAY'&&[...G.t.values()].some(t=>lvl(t)<3)){upHint=true;save('sti-uphint','1');G.fx.push({x:PCX,y:PCY+2.2,vx:0,vy:-.2,col:'#ffd45a',life:3.2,text:'Tap a defense to upgrade it!'});}
   if(G.wave===WAVES.length){G.over='won';sdkGameplayStop();sfx('win');}
-  else sfx('waveClear');
+  else{if(REGION_END.includes(G.wave))expand();sfx('waveClear');}
  }
 }
 const besideWall=t=>D.some(([a,b])=>inside(t.x+a,t.y+b)&&at(t.x+a,t.y+b)?.k==='wall');
@@ -516,7 +547,12 @@ function options(){
 }
 const cleanButtons=()=>[...G.t.values()].filter(t=>t.sick).map(t=>({t,x:px(t.x),y:t.y?HUD_H+t.y*S-18:HUD_H+S+22,cost:G.freeze?0:TOW[t.k].clean}));
 const hit=(o,x,y,w,h)=>x>=o.x&&x<o.x+w&&y>=o.y&&y<o.y+h;
-const activePorts=()=>(G.fight?G.wave>=2:G.wave>=1)?PORTS:[PORTS[0]];
+const activePorts=()=>{
+ const a=(G.fight?G.wave>=2:G.wave>=1)?[PORTS[0],PORTS[1]]:[PORTS[0]];
+ if(G.xl===0)a.push(PORTS[2]);if(G.xr===20)a.push(PORTS[3]);return a;
+};
+const openPorts=()=>PORTS.filter(p=>p[0]>=G.xl&&p[0]<=G.xr);
+const spawnPort=()=>{const a=G.wave<2?[PORTS[0]]:activePorts();return a[G.queue.length%a.length];};
 
 // Top HUD hitboxes (dedicated 64px bar, icon-only Pause button, no Sound on main screen)
 // Screen-space HUD boxes (real pixels, never scaled with the board)
@@ -542,6 +578,7 @@ const PAUSE_BTNS=[
 
 // Ending button
 const AGAIN_PLAY={x:350,y:554,w:200,h:52};
+const RETRY_BTN={x:236,y:554,w:204,h:52},NEWRUN_BTN={x:460,y:554,w:204,h:52};
 
 function activatePauseAction(id){
  if(id==='resume'){resumeGame();}
@@ -575,15 +612,19 @@ cv.onpointerdown=ev=>{
  if(G.screen==='PAUSE'){
   if(hit(HB.pause,sx,sy,HB.pause.w,HB.pause.h)){resumeGame();return;}
   for(const b of PAUSE_BTNS){
-   if(hit(b,mx,my,b.w,b.h)){activatePauseAction(b.id);return;}
+   if(hit(b,mx-UOFF,my,b.w,b.h)){activatePauseAction(b.id);return;}
   }
   return;
  }
 
  // Ending Screen interactions
  if(G.over){
-  if(performance.now()-G.overAt>1400&&hitT(AGAIN_PLAY,mx,my)){
-   resetState('PLAY');sfx('click');
+  if(performance.now()-G.overAt>1400){
+   const ux=mx-UOFF;
+   if(G.over==='lost'&&G.region>1){
+    if(hitT(RETRY_BTN,ux,my)){retryRegion();sfx('click');}
+    else if(hitT(NEWRUN_BTN,ux,my)){resetState('PLAY');sfx('click');}
+   }else if(hitT(AGAIN_PLAY,ux,my)){resetState('PLAY');sfx('click');}
   }
   return;
  }
@@ -701,8 +742,10 @@ function panel(x,y,w,h,col,fill=SLATE_TOP,lip=SLATE_LIP,rad=11,screws=false,hove
  if(screws){screw(x+8,y+dy+8,2.2);screw(x+w-8,y+dy+8,2.2);}
  g.restore();
 }
+let OVX=0;
+function ovl(fn){g.save();g.translate(UOFF,0);OVX=UOFF;const hs=hover;hover={...hover,mx:hover.mx-UOFF};try{fn();}finally{hover=hs;OVX=0;g.restore();}}
 function fullRect(fill){
- const x=-V.ox/V.s-2,y=-V.oy/V.s-2,w=V.w/V.s+4,h=V.h/V.s+4;
+ const x=-V.ox/V.s-2-OVX,y=-V.oy/V.s-2,w=V.w/V.s+4,h=V.h/V.s+4;
  g.fillStyle=fill;g.fillRect(x,y,w,h);
 }
 
@@ -957,8 +1000,8 @@ const BG=document.createElement('canvas');BG.width=BW;BG.height=H*S;
  c.fillStyle='#142029';c.fillRect(0,0,BW,H*S);c.lineCap=c.lineJoin='round';
 
  // Copper traces & gold solder vias
- for(let i=0;i<56;i++){
-  let x=Math.floor(r()*31)*30,y=Math.floor(r()*23)*30,dir=r()<.5?0:1;
+ for(let i=0;i<78;i++){
+  let x=Math.floor(r()*43)*30,y=Math.floor(r()*23)*30,dir=r()<.5?0:1;
   c.strokeStyle='#1d3240';c.lineWidth=2.5;c.beginPath();c.moveTo(x,y);
   for(let j=0;j<3;j++){
    const l=(1+Math.floor(r()*4))*30*(r()<.5?-1:1);
@@ -980,7 +1023,7 @@ const BG=document.createElement('canvas');BG.width=BW;BG.height=H*S;
 
  // Low-contrast silkscreen IC footprints on background tiles
  c.globalAlpha=.16;c.strokeStyle='#45d9ff';c.lineWidth=2;
- for(const [gx,gy] of [[2,1],[12,1],[1,9],[13,9],[4,5],[10,5]]){
+ for(const [gx,gy] of [[5,1],[15,1],[4,9],[16,9],[7,5],[13,5],[1,3],[19,7],[1,9],[19,1]]){
   const x=gx*S+30,y=gy*S+30;
   c.beginPath();c.roundRect(x-16,y-16,32,32,4);
   for(const p of [-8,0,8]){
@@ -991,6 +1034,29 @@ const BG=document.createElement('canvas');BG.width=BW;BG.height=H*S;
  }
  c.globalAlpha=1;
 })();
+
+// Locked columns: fogged "unknown network" until a region opens
+function drawFog(now){
+ for(const [sd,c0] of [['l',0],['r',18]]){
+  let a=1;
+  if(sd==='l'?G.xl===0:G.xr===20){
+   const u=G.unlockSide===sd?(now-G.unlockAt)/1300:2;
+   if(u>=1)continue;a=1-Math.max(0,u);
+  }
+  const x0=c0*S,y0=HUD_H,w=3*S,h=H*S;
+  g.save();g.globalAlpha=a;
+  g.fillStyle='#070d12';g.fillRect(x0,y0,w,h);
+  g.beginPath();g.rect(x0,y0,w,h);g.clip();
+  g.strokeStyle='#12202a';g.lineWidth=2;g.beginPath();
+  for(let i=-h;i<w;i+=26){g.moveTo(x0+i,y0+h);g.lineTo(x0+i+h,y0);}
+  g.stroke();
+  const ex=sd==='l'?x0+w:x0;
+  g.setLineDash([8,8]);g.strokeStyle='#45d9ff55';g.lineWidth=3;g.beginPath();g.moveTo(ex,y0);g.lineTo(ex,y0+h);g.stroke();g.setLineDash([]);
+  text('?',x0+w/2,y0+h/2-12,'#2a4859',54);
+  text('Unknown network',x0+w/2,y0+h/2+34,'#3a5a6c',13);
+  g.restore();
+ }
+}
 
 // Ambient extended workbench/motherboard drawn across the full viewport
 function drawDesk(){
@@ -1125,7 +1191,7 @@ function tutPlan(){
   const spot=pick(nb(walls[0]),false)||[walls[0].x,walls[0].y];
   return {at:spot,msg:['Good thinking! Now add a defense right behind it.']};
  }
- return {at:[2,3],msg:['Viruses sneak in from that server.','Tap here and build a defense to protect me!'],first:true};
+ return {at:[5,3],msg:['Viruses sneak in from that server.','Tap here and build a defense to protect me!'],first:true};
 }
 
 function drawTutorial(now){
@@ -1142,6 +1208,7 @@ function drawTutorial(now){
  if(P.first){
   g.save();g.lineWidth=3;circle(px(PORTS[0][0]),py(PORTS[0][1]),34+Math.sin(now/220)*4,'#ffbe3b');g.restore();
  }
+ ovl(()=>{
  pcDraw(62,658,.46,now,{p:0,calm:true});
  if(P.msg.length>1){
   panel(112,626,742,72,'#4de89d',SLATE_TOP,SLATE_LIP,12,false);
@@ -1151,6 +1218,7 @@ function drawTutorial(now){
   panel(112,636,640,46,'#4de89d',SLATE_TOP,SLATE_LIP,10);
   text(P.msg[0],432,659,'#f2f7fa',15.5);
  }
+ });
 }
 
 // Retro Cream CRT Hardware Console Pause Menu (matches game toybox hardware art style)
@@ -1263,6 +1331,9 @@ function ending(now){
  if(!lost){g.lineWidth=10;circle(x,y,(s*500)%maxR,'#b8ffd5aa');}
  else if(s<1.6){g.fillStyle='#ff4d4d99';for(let i=0;i<14;i++)g.fillRect(Math.random()*BW-100,Math.random()*BH,100+Math.random()*300,3+Math.random()*10);}
  if(s<1.4)return;
+ ovl(()=>endingPanel(now,s,lost,col));
+}
+function endingPanel(now,s,lost,col){
  panel(215,44,470,594,col,SLATE_TOP,SLATE_LIP,14,true);
  pcDraw(450,152,1.3,now,{p:lost?1:0,mood:lost?'dead':'win'});
  if(!lost)for(let i=0;i<6;i++){const u=(now/1200+i/6)%1;text('♥',450+(i%2?1:-1)*(95+i*7),216-u*140,`rgba(255,143,163,${1-u})`,22);}
@@ -1272,9 +1343,17 @@ function ending(now){
   text(a,275,372+i*42,'#b8cfd8',17,false,'left');
   text(b,625,372+i*42,'#fff',21,true,'right');
  });
- const pHov=hitT(AGAIN_PLAY,hover.mx,hover.my);
- panel(AGAIN_PLAY.x,AGAIN_PLAY.y,AGAIN_PLAY.w,AGAIN_PLAY.h,col,'#1f6b4e','#103a2a',11,false,pHov);
- text(lost?'Try Again':'Play Again',450,AGAIN_PLAY.y+26+(pHov?-1:0),'#fff',18);
+ if(lost&&G.region>1){
+  const a=hitT(RETRY_BTN,hover.mx,hover.my),b=hitT(NEWRUN_BTN,hover.mx,hover.my);
+  panel(RETRY_BTN.x,RETRY_BTN.y,RETRY_BTN.w,RETRY_BTN.h,col,'#1f6b4e','#103a2a',11,false,a);
+  text('Retry Region '+G.region,RETRY_BTN.x+RETRY_BTN.w/2,RETRY_BTN.y+26+(a?-1:0),'#fff',16);
+  panel(NEWRUN_BTN.x,NEWRUN_BTN.y,NEWRUN_BTN.w,NEWRUN_BTN.h,'#8a969c',SLATE_TOP,SLATE_LIP,11,false,b);
+  text('New Run',NEWRUN_BTN.x+NEWRUN_BTN.w/2,NEWRUN_BTN.y+26+(b?-1:0),'#fff',16);
+ }else{
+  const pHov=hitT(AGAIN_PLAY,hover.mx,hover.my);
+  panel(AGAIN_PLAY.x,AGAIN_PLAY.y,AGAIN_PLAY.w,AGAIN_PLAY.h,col,'#1f6b4e','#103a2a',11,false,pHov);
+  text(lost?'Try Again':'Play Again',450,AGAIN_PLAY.y+26+(pHov?-1:0),'#fff',18);
+ }
 }
 
 function drawTopHud(){
@@ -1336,12 +1415,13 @@ function draw(now){
  g.save();
  if(G.shake>0)g.translate(Math.random()*8-4,Math.random()*8-4);
  g.drawImage(BG,0,HUD_H);
+ drawFog(now);
 
  // Hover tile cursor reticle
  if((G.screen==='PLAY'||(G.screen==='TUTORIAL'&&G.tutStep>=1))&&!G.over&&!G.freeze&&hover.mx>=0&&hover.mx<BW&&hover.my>=HUD_H&&hover.my<BH){
   const hx=Math.floor(hover.mx/S),hy=Math.floor((hover.my-HUD_H)/S);
   const overMenu=options().some(o=>hit(o,hover.mx,hover.my,80,68));
-  if(!overMenu&&!inPC(hx,hy)){
+  if(!overMenu&&!inPC(hx,hy)&&inside(hx,hy)){
    const x0=hx*S+4,y0=HUD_H+hy*S+4,x1=hx*S+S-4,y1=HUD_H+hy*S+S-4,len=10;
    g.strokeStyle='rgba(235,228,213,0.45)';g.lineWidth=2;
    g.beginPath();
@@ -1405,10 +1485,15 @@ function draw(now){
  if(!G.over)for(const [x,y] of activePorts()){
   server(x,y,now);
   if(!G.fight&&G.screen==='PLAY'&&x===PORTS[0][0]&&y===PORTS[0][1]){
-   const tx=x?px(x)-32:px(x)+32;
+   const tx=x<10?px(x)+32:px(x)-32;
    panel(tx-48,py(y)-64,96,26,'#ff545e',SLATE_TOP,SLATE_LIP,7);
    text('Tap to start',tx,py(y)-51,'#fff',12);
   }
+ }
+ if(G.newPort!=null&&!G.fight&&G.screen==='PLAY'){
+  const [x,y]=PORTS[G.newPort];
+  panel(px(x)-28,py(y)-64,56,26,'#ffbe3b',SLATE_TOP,SLATE_LIP,7);
+  text('New!',px(x),py(y)-51,'#ffbe3b',13);
  }
  if(!G.fight&&G.wave===1&&G.screen==='PLAY'){
   const [x,y]=PORTS[1];
@@ -1483,13 +1568,15 @@ function draw(now){
 
  if(G.freeze&&G.screen==='PLAY'){
   fullRect('rgba(5,10,14,0.72)');
-  pcDraw(90,116,.5,now,{p:.5,mood:3});
-  panel(150,80,640,58,'#ff47c8',SLATE_TOP,SLATE_LIP,11,true);
-  text("Eek, infected! Tap the shield to clean it.",470,109,'#fff',19);
+  ovl(()=>{
+   pcDraw(90,116,.5,now,{p:.5,mood:3});
+   panel(150,80,640,58,'#ff47c8',SLATE_TOP,SLATE_LIP,11,true);
+   text("Eek, infected! Tap the shield to clean it.",470,109,'#fff',19);
+  });
  }
 
  if(!G.over&&G.screen==='PLAY')for(const c of cleanButtons())cleanBadge(c,now);
- if(G.screen==='PAUSE')drawPauseMenu(now);
+ if(G.screen==='PAUSE')ovl(()=>drawPauseMenu(now));
  if(G.over)ending(now);
 
  g.restore();
@@ -1530,5 +1617,6 @@ if(G.screen==='TUTORIAL'&&!G.fight&&!tutPlan().done){
 
 initCrazyGames();
 resetState(intro?'PLAY':'TUTORIAL');
+if(DEBUG_REGION>1){resetState('PLAY');setRegion(DEBUG_REGION);}
 resize();
 requestAnimationFrame(loop);
