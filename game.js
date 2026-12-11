@@ -41,8 +41,11 @@ let G,speed=1,mute=false,AC,intro=false,upHint=false;
 // Local-only test shortcut: ?bits=500 (ignored on any real host such as CrazyGames)
 let DEBUG_BITS=0,DEBUG_REGION=1;
 try{if(['','localhost','127.0.0.1'].includes(location.hostname)){const q=new URLSearchParams(location.search);DEBUG_BITS=Math.min(9999,+q.get('bits')||0);DEBUG_REGION=Math.max(1,Math.min(3,+q.get('region')||1));}}catch(e){}
-let V={w:BW,h:BH,dpr:1,s:1,ox:0,oy:0};
-let hover={mx:-999,my:-999,sx:-999,sy:-999};
+let V={w:BW,h:BH,dpr:1,s:1,fs:1,fox:0,foy:0,ox:0,oy:0};
+// Camera: zoom 1 = Fit (whole board); V.s/V.ox/V.oy are the effective transform, V.fs/fox/foy the fit one (used by overlays)
+const ZMAX=1.8,cam={z:1,cx:BW/2,cy:HUD_H+H*S/2},clampN=(v,a,b)=>Math.max(a,Math.min(b,v));
+let camT=null,camInit=false,camLand=null,camHint=false,toast=null;
+let hover={mx:-999,my:-999,sx:-999,sy:-999,fx:-999,fy:-999};
 const HH=54; // screen-pixel height of the HUD band
 let pauseFocus=-1;
 
@@ -96,7 +99,7 @@ function sdkGameplayStop(){
  }catch(e){}
 }
 
-try{intro=!!localStorage.getItem('sti-intro');mute=localStorage.getItem('sti-mute')==='1';upHint=!!localStorage.getItem('sti-uphint');}catch(e){}
+try{intro=!!localStorage.getItem('sti-intro');mute=localStorage.getItem('sti-mute')==='1';upHint=!!localStorage.getItem('sti-uphint');camHint=!!localStorage.getItem('sti-camhint');}catch(e){}
 function sdkData(){try{const d=window.CrazyGames&&window.CrazyGames.SDK&&window.CrazyGames.SDK.data;return sdkReady&&d?d:null;}catch(e){return null;}}
 function save(k,v){
  try{localStorage.setItem(k,v);}catch(e){}
@@ -309,6 +312,7 @@ function resetState(screen='PLAY'){
  };
  if(DEBUG_BITS)G.cycles=DEBUG_BITS;
  G.cp=snap();
+ if(camInit)camSmart();
  if(screen==='PLAY')sdkGameplayStart();
  else sdkGameplayStop();
 }
@@ -336,6 +340,7 @@ function expand(){
  for(const t of G.t.values()){t.sick=false;t.spread=0;t.hp=maxHp(t);}
  earn(30,PCX,PCY);
  G.fx.push({x:PCX,y:PCY+2.1,vx:0,vy:-.15,col:'#4de89d',life:4,text:'New area unlocked!'},{x:PCX,y:PCY+2.8,vx:0,vy:-.15,col:'#ffbe3b',life:4,text:'Careful, another server woke up.'});
+ if(!camHint){camHint=true;save('sti-camhint','1');toast={text:'Look around! Drag to move, pinch to zoom.',until:performance.now()+6000};}
  G.cp=snap();
 }
 function enterTutorial(){
@@ -434,7 +439,7 @@ function build(k,x,y){
 function remove(t,col,sound='destroy'){G.t.delete(t.x+t.y*W);burst(t.x,t.y,col,16);G.shake=.15;sfx(sound);}
 function infect(t){
  t.sick=true;t.spread=0;burst(t.x,t.y,'#ff47c8',20);say(t.x,t.y+1,'Infected!','#ff47c8');
- if(!G.taught){G.taught=G.freeze=true;G.menu=null;}
+ if(!G.taught){G.taught=G.freeze=true;G.menu=null;ensureVisible(t.x,t.y);}
  G.shake=.25;sfx('infect');
 }
 const victim=t=>D.map(([a,b])=>inside(t.x+a,t.y+b)&&at(t.x+a,t.y+b)).find(n=>n&&!n.sick);
@@ -541,8 +546,10 @@ function options(){
      spend(c,t.x,t.y);t.hp=maxHp(t);burst(t.x,t.y,'#4de89d',14);sfx('repair');}}]:[]),
    {label:'Sell',sub:'+'+refund(t),col:'#ffbe3b',go:()=>{earn(refund(t),t.x,t.y);remove(t,'#ffbe3b','sell');}}];
  const M=menuScale(),gap=86*M;
- const left=Math.max(8,Math.min(BW-list.length*gap-4,px(m.x)-list.length*gap/2));
- const top=t&&t.sick&&m.y&&m.y<H-1?HUD_H+(m.y+1)*S+6:m.y>1?HUD_H+m.y*S-68*M-6:HUD_H+(m.y+1)*S+6;
+ const vx0=Math.max(0,-V.ox/V.s)+8,vx1=Math.min(BW,(V.w-V.ox)/V.s)-4,vy0=Math.max(HUD_H,(HH-V.oy)/V.s)+4,vy1=Math.min(BH,(V.h-V.oy)/V.s)-4;
+ const left=Math.max(vx0,Math.min(vx1-list.length*gap,px(m.x)-list.length*gap/2));
+ const top0=t&&t.sick&&m.y&&m.y<H-1?HUD_H+(m.y+1)*S+6:m.y>1?HUD_H+m.y*S-68*M-6:HUD_H+(m.y+1)*S+6;
+ const top=Math.max(vy0,Math.min(vy1-68*M,top0));
  return list.map((o,i)=>({...o,sc:M,x:left+i*gap,y:top}));
 }
 const cleanButtons=()=>[...G.t.values()].filter(t=>t.sick).map(t=>({t,x:px(t.x),y:t.y?HUD_H+t.y*S-18:HUD_H+S+22,cost:G.freeze?0:TOW[t.k].clean}));
@@ -562,7 +569,7 @@ function hudL(){
   pause:{x:w-52,y:3,w:44,h:44},skip:{x:w-150,y:3,w:142,h:44}};
 }
 // Touch-friendly hit test: grows small board-space buttons to at least 44 screen px
-function hitT(o,x,y){const k=44/V.s,px_=Math.max(0,(k-o.w)/2),py_=Math.max(0,(k-o.h)/2);return x>=o.x-px_&&x<o.x+o.w+px_&&y>=o.y-py_&&y<o.y+o.h+py_;}
+function hitT(o,x,y,sc=V.s){const k=44/sc,px_=Math.max(0,(k-o.w)/2),py_=Math.max(0,(k-o.h)/2);return x>=o.x-px_&&x<o.x+o.w+px_&&y>=o.y-py_&&y<o.y+o.h+py_;}
 const menuScale=()=>Math.max(1,Math.min(1.5,46/(68*V.s)));
 
 // Character tutorial speech bar hitbox
@@ -595,24 +602,129 @@ function clean({t,cost}){
 function toBoard(ev){
  const r=cv.getBoundingClientRect();
  const sx=ev.clientX-r.left,sy=ev.clientY-r.top;
- return {mx:(sx-V.ox)/V.s,my:(sy-V.oy)/V.s,sx,sy};
+ return {mx:(sx-V.ox)/V.s,my:(sy-V.oy)/V.s,fx:(sx-V.fox)/V.fs,fy:(sy-V.foy)/V.fs,sx,sy};
 }
 
-cv.onpointermove=ev=>{
- if(ev.pointerType==='touch')return;
- hover=toBoard(ev);
-};
-cv.onpointerleave=()=>{hover={mx:-999,my:-999,sx:-999,sy:-999};};
+// ---- Camera ----
+function applyCam(){
+ cam.z=clampN(cam.z,1,ZMAX);V.s=V.fs*cam.z;
+ const vw=V.w/V.s,vh=(V.h-HH)/V.s;
+ cam.cx=vw>=BW?BW/2:clampN(cam.cx,vw/2,BW-vw/2);
+ cam.cy=vh>=H*S?HUD_H+H*S/2:clampN(cam.cy,HUD_H+vh/2,BH-vh/2);
+ V.ox=V.w/2-cam.cx*V.s;V.oy=HH+(V.h-HH)/2-cam.cy*V.s;
+}
+function camSmart(){
+ const t=S*V.fs;cam.z=t<40?Math.min(ZMAX,44/t):1;cam.cx=BW/2;cam.cy=HUD_H+H*S/2;camT=null;applyCam();
+}
+function zoomAt(sx,sy,z){
+ const wx=(sx-V.ox)/V.s,wy=(sy-V.oy)/V.s;
+ cam.z=clampN(z,1,ZMAX);const s=V.fs*cam.z;
+ cam.cx=wx-(sx-V.w/2)/s;cam.cy=wy-(sy-(HH+(V.h-HH)/2))/s;applyCam();
+}
+function camJump(wx,wy){camT={z:Math.max(cam.z,1.35),cx:wx,cy:wy};}
+function onScr(wx,wy){const sx=V.ox+wx*V.s,sy=V.oy+wy*V.s;return sx>=14&&sx<=V.w-14&&sy>=HH+14&&sy<=V.h-14;}
+function ensureVisible(x,y){if(!onScr(px(x),py(y)))camJump(px(x),py(y));}
+function camBtnAct(id){
+ if(id==='in')camT={z:clampN(cam.z*1.35,1,ZMAX),cx:cam.cx,cy:cam.cy};
+ else if(id==='out')camT={z:clampN(cam.z/1.35,1,ZMAX),cx:cam.cx,cy:cam.cy};
+ else camT={z:1,cx:BW/2,cy:HUD_H+H*S/2};
+}
+const camBtns=()=>[{id:'in',lab:'+',on:cam.z<ZMAX-.01},{id:'out',lab:'−',on:cam.z>1.01},{id:'fit',lab:'Fit',on:cam.z>1.01}]
+ .map((b,i)=>({...b,x:8,y:V.h-152+i*50,w:44,h:44}));
+const camVisible=()=>G.screen==='PLAY'&&!G.over;
+function computeArrows(){
+ if(!camVisible())return[];
+ const out=[],cx=V.w/2,cy=HH+(V.h-HH)/2;
+ const add=(x,y,col,pulse)=>{
+  const wx=px(x),wy=py(y);if(onScr(wx,wy))return true;
+  const sx=V.ox+wx*V.s,sy=V.oy+wy*V.s,dx=sx-cx,dy=sy-cy;
+  const k=Math.min((V.w/2-26)/Math.abs(dx||1e-9),((V.h-HH)/2-26)/Math.abs(dy||1e-9));
+  if(out.length<6)out.push({sx:cx+dx*k,sy:cy+dy*k,ang:Math.atan2(dy,dx),col,pulse,tx:wx,ty:wy,r:26});
+  return false;
+ };
+ for(const t of G.t.values())if(t.sick)add(t.x,t.y,'#ff47c8',true);
+ if(!G.fight){
+  if(G.newPort!=null)add(PORTS[G.newPort][0],PORTS[G.newPort][1],'#ffbe3b',false);
+  if(!activePorts().some(q=>onScr(px(q[0]),py(q[1]))))add(PORTS[0][0],PORTS[0][1],'#ff545e',false);
+ }
+ return out;
+}
+function drawNav(now){
+ if(G.screen==='PAUSE'||G.over)return;
+ for(const a of computeArrows()){
+  g.save();g.translate(a.sx,a.sy);const pu=a.pulse?1+Math.sin(now/150)*.12:1;g.scale(pu,pu);
+  circle(0,0,17,'#0a141a',true);g.lineWidth=3;circle(0,0,17,a.col);
+  g.rotate(a.ang);g.fillStyle=a.col;g.beginPath();g.moveTo(8,0);g.lineTo(-5,-7);g.lineTo(-5,7);g.closePath();g.fill();g.restore();
+ }
+ if(camVisible())for(const b of camBtns()){
+  g.save();g.globalAlpha=b.on?.92:.4;
+  panel(b.x,b.y,b.w,b.h,b.on?'#45d9ff':'#8a969c',SLATE_TOP,SLATE_LIP,10);
+  text(b.lab,b.x+22,b.y+22,'#fff',b.lab==='Fit'?13:22);
+  g.restore();
+ }
+ if(toast&&now<toast.until){
+  panel(V.w/2-190,V.h-64,380,40,'#4de89d',SLATE_TOP,SLATE_LIP,10);
+  text(toast.text,V.w/2,V.h-43,'#f2f7fa',14.5);
+ }
+}
 
+// ---- Pointer: tap = build/menu, drag = pan, pinch = zoom ----
+const ptrs=new Map();let gest=null;
+const camLocked=()=>G.screen!=='PLAY'||G.over;
+const panBy=(dx,dy)=>{if(camLocked()||cam.z<=1.001)return;camT=null;cam.cx-=dx/V.s;cam.cy-=dy/V.s;applyCam();};
+cv.onpointermove=ev=>{
+ if(ev.pointerType!=='touch')hover=toBoard(ev);
+ const p=ptrs.get(ev.pointerId);if(!p||!gest)return;
+ const lx=p.x,ly=p.y;p.x=ev.clientX;p.y=ev.clientY;
+ if(gest.pinch&&ptrs.size>=2){
+  const [a,b]=[...ptrs.values()],d=Math.hypot(a.x-b.x,a.y-b.y),mx=(a.x+b.x)/2,my=(a.y+b.y)/2,r=cv.getBoundingClientRect();
+  if(!camLocked()){camT=null;zoomAt(mx-r.left,my-r.top,gest.z0*d/gest.d0);panBy(mx-gest.mx,my-gest.my);}
+  gest.mx=mx;gest.my=my;return;
+ }
+ if(ptrs.size===1&&gest.id===ev.pointerId){
+  const dx=ev.clientX-gest.x0,dy=ev.clientY-gest.y0;
+  if(!gest.moved&&Math.hypot(dx,dy)>(ev.pointerType==='mouse'?5:10)){gest.moved=true;panBy(dx,dy);}
+  else if(gest.moved)panBy(ev.clientX-lx,ev.clientY-ly);
+ }
+};
+cv.onpointerleave=()=>{hover={mx:-999,my:-999,sx:-999,sy:-999,fx:-999,fy:-999};};
 cv.onpointerdown=ev=>{
- const {mx,my,sx,sy}=toBoard(ev),HB=hudL();
+ try{initAudio();}catch(e){}
+ ptrs.set(ev.pointerId,{x:ev.clientX,y:ev.clientY});
+ try{cv.setPointerCapture(ev.pointerId);}catch(e){}
+ if(ptrs.size===1)gest={id:ev.pointerId,x0:ev.clientX,y0:ev.clientY,moved:false,pinch:false};
+ else if(gest&&ptrs.size===2){
+  const [a,b]=[...ptrs.values()];
+  gest.pinch=gest.moved=true;gest.d0=Math.hypot(a.x-b.x,a.y-b.y)||1;gest.z0=cam.z;gest.mx=(a.x+b.x)/2;gest.my=(a.y+b.y)/2;
+ }
+ if(ev.pointerType!=='touch')hover=toBoard(ev);
+};
+cv.onpointerup=ev=>{
+ const had=ptrs.delete(ev.pointerId);
+ if(!had||!gest||ptrs.size>0)return;
+ const g0=gest;gest=null;
+ if(!g0.moved&&!g0.pinch)handleTap(ev);
+};
+cv.onpointercancel=ev=>{ptrs.delete(ev.pointerId);if(!ptrs.size)gest=null;};
+cv.addEventListener('wheel',e=>{
+ e.preventDefault();if(camLocked())return;
+ const r=cv.getBoundingClientRect();camT=null;zoomAt(e.clientX-r.left,e.clientY-r.top,cam.z*Math.exp(-e.deltaY*.0015));
+},{passive:false});
+document.addEventListener('gesturestart',e=>e.preventDefault(),{passive:false});
+document.addEventListener('gesturechange',e=>e.preventDefault(),{passive:false});
+const keysDown=new Set();
+window.addEventListener('keyup',e=>keysDown.delete(e.key.toLowerCase()));
+window.addEventListener('blur',()=>keysDown.clear());
+
+function handleTap(ev){
+ const {mx,my,sx,sy,fx,fy}=toBoard(ev),HB=hudL();
  try{initAudio();}catch(e){}
 
  // Pause Menu interactions
  if(G.screen==='PAUSE'){
   if(hit(HB.pause,sx,sy,HB.pause.w,HB.pause.h)){resumeGame();return;}
   for(const b of PAUSE_BTNS){
-   if(hit(b,mx-UOFF,my,b.w,b.h)){activatePauseAction(b.id);return;}
+   if(hit(b,fx-UOFF,fy,b.w,b.h)){activatePauseAction(b.id);return;}
   }
   return;
  }
@@ -620,11 +732,11 @@ cv.onpointerdown=ev=>{
  // Ending Screen interactions
  if(G.over){
   if(performance.now()-G.overAt>1400){
-   const ux=mx-UOFF;
+   const ux=fx-UOFF,uy=fy,fs=V.fs;
    if(G.over==='lost'&&G.region>1){
-    if(hitT(RETRY_BTN,ux,my)){retryRegion();sfx('click');}
-    else if(hitT(NEWRUN_BTN,ux,my)){resetState('PLAY');sfx('click');}
-   }else if(hitT(AGAIN_PLAY,ux,my)){resetState('PLAY');sfx('click');}
+    if(hitT(RETRY_BTN,ux,uy,fs)){retryRegion();sfx('click');}
+    else if(hitT(NEWRUN_BTN,ux,uy,fs)){resetState('PLAY');sfx('click');}
+   }else if(hitT(AGAIN_PLAY,ux,uy,fs)){resetState('PLAY');sfx('click');}
   }
   return;
  }
@@ -636,6 +748,12 @@ cv.onpointerdown=ev=>{
 
  // Play HUD controls
  if(G.screen==='PLAY'&&hit(HB.pause,sx,sy,HB.pause.w,HB.pause.h)){pauseGame();return;}
+ if(camVisible()){
+  const cb=camBtns().find(b=>hit(b,sx,sy,b.w,b.h));
+  if(cb){if(cb.on){camBtnAct(cb.id);sfx('click');}return;}
+  const ar=computeArrows().find(a=>Math.hypot(sx-a.sx,sy-a.sy)<=a.r);
+  if(ar){camJump(ar.tx,ar.ty);sfx('click');return;}
+ }
 
  // Active board interactions (PLAY & interactive tutorial steps 1..3)
  if(G.screen==='PLAY'){
@@ -680,6 +798,12 @@ window.addEventListener('keydown',e=>{
    activatePauseAction(PAUSE_BTNS[pauseFocus].id);
   }
   return;
+ }
+ if(G.screen==='PLAY'&&!G.over){
+  if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(k)){keysDown.add(k);e.preventDefault();return;}
+  if(k==='+'||k==='='){camBtnAct('in');return;}
+  if(k==='-'||k==='_'){camBtnAct('out');return;}
+  if(k==='0'){camBtnAct('fit');return;}
  }
  if(k==='p'){
   if(G.screen==='PLAY'&&!G.over)pauseGame();
@@ -743,9 +867,10 @@ function panel(x,y,w,h,col,fill=SLATE_TOP,lip=SLATE_LIP,rad=11,screws=false,hove
  g.restore();
 }
 let OVX=0;
-function ovl(fn){g.save();g.translate(UOFF,0);OVX=UOFF;const hs=hover;hover={...hover,mx:hover.mx-UOFF};try{fn();}finally{hover=hs;OVX=0;g.restore();}}
+let CT=null;
+function ovl(fn){g.save();g.setTransform(V.dpr,0,0,V.dpr,0,0);g.translate(V.fox,V.foy);g.scale(V.fs,V.fs);g.translate(UOFF,0);CT={s:V.fs,ox:V.fox,oy:V.foy};OVX=UOFF;const hs=hover;hover={...hover,mx:hover.fx-UOFF,my:hover.fy};try{fn();}finally{hover=hs;OVX=0;CT=null;g.restore();}}
 function fullRect(fill){
- const x=-V.ox/V.s-2-OVX,y=-V.oy/V.s-2,w=V.w/V.s+4,h=V.h/V.s+4;
+ const T=CT||V,x=-T.ox/T.s-2-OVX,y=-T.oy/T.s-2,w=V.w/T.s+4,h=V.h/T.s+4;
  g.fillStyle=fill;g.fillRect(x,y,w,h);
 }
 
@@ -994,9 +1119,14 @@ function foe(e,x,y,col,now){
 }
 
 // Pre-rendered retro PCB board (board-size W*S x H*S)
-const BG=document.createElement('canvas');BG.width=BW;BG.height=H*S;
-(()=>{
- const c=BG.getContext('2d');let sd=11;const r=()=>(sd=sd*16807%2147483647)/2147483647;
+const BG=document.createElement('canvas');let bgScale=0;
+function ensureBG(){
+ const need=Math.min(2,Math.max(1,V.s*V.dpr));
+ if(!bgScale||(need>bgScale*1.08&&(ptrs.size===0||need>bgScale*1.6)))buildBG(Math.min(2,Math.ceil(need*1.25*4)/4));
+}
+function buildBG(sc){
+ bgScale=sc;BG.width=Math.round(BW*sc);BG.height=Math.round(H*S*sc);
+ const c=BG.getContext('2d');c.setTransform(sc,0,0,sc,0,0);let sd=11;const r=()=>(sd=sd*16807%2147483647)/2147483647;
  c.fillStyle='#142029';c.fillRect(0,0,BW,H*S);c.lineCap=c.lineJoin='round';
 
  // Copper traces & gold solder vias
@@ -1033,7 +1163,7 @@ const BG=document.createElement('canvas');BG.width=BW;BG.height=H*S;
   c.stroke();
  }
  c.globalAlpha=1;
-})();
+}
 
 // Locked columns: fogged "unknown network" until a region opens
 function drawFog(now){
@@ -1339,18 +1469,18 @@ function endingPanel(now,s,lost,col){
  if(!lost)for(let i=0;i<6;i++){const u=(now/1200+i/6)%1;text('♥',450+(i%2?1:-1)*(95+i*7),216-u*140,`rgba(255,143,163,${1-u})`,22);}
  text(lost?"Oh no, I'm infected!":'You saved me!',450,260,col,30);
  text(lost?"Don't give up. Let's try again!":'Thank you! The viruses are gone.',450,302,'#d5e6ec',17);
- [['Waves survived',(lost?G.wave-1:G.wave)+' / '+WAVES.length],['Viruses destroyed',G.kills],['Infections cleaned',G.cleaned]].forEach(([a,b],i)=>{
+ [['Waves survived',(lost?Math.max(0,G.wave-1):G.wave)+' / '+WAVES.length],['Viruses destroyed',G.kills],['Infections cleaned',G.cleaned]].forEach(([a,b],i)=>{
   text(a,275,372+i*42,'#b8cfd8',17,false,'left');
   text(b,625,372+i*42,'#fff',21,true,'right');
  });
  if(lost&&G.region>1){
-  const a=hitT(RETRY_BTN,hover.mx,hover.my),b=hitT(NEWRUN_BTN,hover.mx,hover.my);
+  const a=hitT(RETRY_BTN,hover.mx,hover.my,V.fs),b=hitT(NEWRUN_BTN,hover.mx,hover.my,V.fs);
   panel(RETRY_BTN.x,RETRY_BTN.y,RETRY_BTN.w,RETRY_BTN.h,col,'#1f6b4e','#103a2a',11,false,a);
   text('Retry Region '+G.region,RETRY_BTN.x+RETRY_BTN.w/2,RETRY_BTN.y+26+(a?-1:0),'#fff',16);
   panel(NEWRUN_BTN.x,NEWRUN_BTN.y,NEWRUN_BTN.w,NEWRUN_BTN.h,'#8a969c',SLATE_TOP,SLATE_LIP,11,false,b);
   text('New Run',NEWRUN_BTN.x+NEWRUN_BTN.w/2,NEWRUN_BTN.y+26+(b?-1:0),'#fff',16);
  }else{
-  const pHov=hitT(AGAIN_PLAY,hover.mx,hover.my);
+  const pHov=hitT(AGAIN_PLAY,hover.mx,hover.my,V.fs);
   panel(AGAIN_PLAY.x,AGAIN_PLAY.y,AGAIN_PLAY.w,AGAIN_PLAY.h,col,'#1f6b4e','#103a2a',11,false,pHov);
   text(lost?'Try Again':'Play Again',450,AGAIN_PLAY.y+26+(pHov?-1:0),'#fff',18);
  }
@@ -1405,6 +1535,7 @@ function drawTopHud(){
 }
 
 function draw(now){
+ ensureBG();
  g.setTransform(V.dpr,0,0,V.dpr,0,0);
  drawDesk();
 
@@ -1414,7 +1545,7 @@ function draw(now){
 
  g.save();
  if(G.shake>0)g.translate(Math.random()*8-4,Math.random()*8-4);
- g.drawImage(BG,0,HUD_H);
+ g.drawImage(BG,0,HUD_H,BW,H*S);
  drawFog(now);
 
  // Hover tile cursor reticle
@@ -1541,7 +1672,7 @@ function draw(now){
  }
  g.restore();
 
- g.save();g.setTransform(V.dpr,0,0,V.dpr,0,0);drawTopHud();g.restore();
+ g.save();g.setTransform(V.dpr,0,0,V.dpr,0,0);drawNav(now);drawTopHud();g.restore();
 
  if(G.screen==='TUTORIAL')drawTutorial(now);
 
@@ -1586,8 +1717,9 @@ function resize(){
  const w=window.innerWidth||BW,h=window.innerHeight||BH;
  const dpr=Math.min(window.devicePixelRatio||1,2);
  cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);
- const s=Math.max(.2,Math.min(w/BW,(h-HH)/(H*S)));
- V={w,h,dpr,s,ox:(w-BW*s)/2,oy:HH+Math.max(0,(h-HH-H*S*s)/2)-HUD_H*s};
+ const fs=Math.max(.2,Math.min(w/BW,(h-HH)/(H*S)));
+ V={w,h,dpr,s:fs,fs,fox:(w-BW*fs)/2,foy:HH+Math.max(0,(h-HH-H*S*fs)/2)-HUD_H*fs,ox:0,oy:0};
+ if(!camInit||camLand!==(w>h)){camInit=true;camLand=w>h;camSmart();}else applyCam();
 }
 window.addEventListener('resize',resize);
 document.addEventListener('visibilitychange',()=>{
@@ -1600,6 +1732,17 @@ for(const ev of ['pointerdown','keydown'])window.addEventListener(ev,()=>{try{if
 let last=0;
 function loop(now){
  const dt=Math.min(.05,(now-last)/1000);last=now;
+ if(camT){
+  const k=1-Math.exp(-dt*10);cam.z+=(camT.z-cam.z)*k;cam.cx+=(camT.cx-cam.cx)*k;cam.cy+=(camT.cy-cam.cy)*k;
+  if(Math.abs(camT.z-cam.z)<.002&&Math.abs(camT.cx-cam.cx)<.5&&Math.abs(camT.cy-cam.cy)<.5){cam.z=camT.z;cam.cx=camT.cx;cam.cy=camT.cy;camT=null;}
+  applyCam();
+ }
+ if(keysDown.size&&camVisible()){
+  const sp=520*dt/cam.z;
+  cam.cx+=((keysDown.has('d')||keysDown.has('arrowright')?1:0)-(keysDown.has('a')||keysDown.has('arrowleft')?1:0))*sp;
+  cam.cy+=((keysDown.has('s')||keysDown.has('arrowdown')?1:0)-(keysDown.has('w')||keysDown.has('arrowup')?1:0))*sp;
+  camT=null;applyCam();
+ }
 if(G.screen==='TUTORIAL'&&!G.fight&&!tutPlan().done){
   const hasSh=[...G.t.values()].some(t=>TOW[t.k].range),need=hasSh?5:40;
   if(G.cycles<need)G.cycles=need;
