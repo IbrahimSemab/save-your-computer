@@ -1047,13 +1047,13 @@ function drawFog(now){
   g.save();g.globalAlpha=a;
   g.fillStyle='#070d12';g.fillRect(x0,y0,w,h);
   g.beginPath();g.rect(x0,y0,w,h);g.clip();
-  g.strokeStyle='#12202a';g.lineWidth=2;g.beginPath();
-  for(let i=-h;i<w;i+=26){g.moveTo(x0+i,y0+h);g.lineTo(x0+i+h,y0);}
+  const ex0=sd==='l'?x0+w:x0,ex1=sd==='l'?x0:x0+w;
+  const gr=g.createLinearGradient(ex0,0,ex1,0);gr.addColorStop(0,'#2a4a5e');gr.addColorStop(1,'#2a4a5e00');
+  g.strokeStyle=gr;g.lineWidth=2;g.beginPath();
+  for(let i=-h;i<w;i+=22){g.moveTo(x0+i,y0+h);g.lineTo(x0+i+h,y0);}
   g.stroke();
   const ex=sd==='l'?x0+w:x0;
   g.setLineDash([8,8]);g.strokeStyle='#45d9ff55';g.lineWidth=3;g.beginPath();g.moveTo(ex,y0);g.lineTo(ex,y0+h);g.stroke();g.setLineDash([]);
-  text('?',x0+w/2,y0+h/2-12,'#2a4859',54);
-  text('Unknown network',x0+w/2,y0+h/2+34,'#3a5a6c',13);
   g.restore();
  }
 }
