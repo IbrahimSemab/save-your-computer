@@ -26,6 +26,8 @@ const WAVES=[
  {bug:44,worm:18,brute:11,glitch:16},
  {bug:48,worm:20,brute:13,glitch:18}
 ];
+// Tunables: checkpoint recovery, Glitch boot-up and spawn rhythm
+const CP_HEAL=.5,CP_PC_FLOOR=60,GLITCH_BOOT=[1,2],SPAWN={gap:[.15,.85],pause:[1.2,2],group:[4,8],burst:[.12,.22]};
 const TOUGH=[1,1.15,1.3,1.5,1.7,1.95,2.2,2.5,2.85,3.2,3.6,4];
 
 // Theme constants: Chunky Retro-Hardware Toybox
@@ -346,14 +348,13 @@ function resetState(screen='PLAY'){
  else sdkGameplayStop();
 }
 
-function snap(){return {pressure:G.pressure,t:[...G.t.values()].map(t=>({...t})),cycles:G.cycles,wave:G.wave,region:G.region,xl:G.xl,xr:G.xr,kills:G.kills,cleaned:G.cleaned,taught:G.taught};}
+function snap(){return {hp:G.hp,pressure:G.pressure,t:[...G.t.values()].map(t=>({...t})),cycles:G.cycles,wave:G.wave,region:G.region,xl:G.xl,xr:G.xr,kills:G.kills,cleaned:G.cleaned,taught:G.taught};}
 function retryRegion(){restoreCp(G.cp,G.first,true);}
 function restoreCp(c,first,ease){
  resetState('PLAY');
  G.first=first;G.cp=c;
- G.t=new Map(c.t.map(t=>[t.x+t.y*W,{...t,sick:false,spread:0,hit:0,cd:0}]));
- for(const t of G.t.values())t.hp=maxHp(t);
- Object.assign(G,{cycles:c.cycles,wave:c.wave,region:c.region,xl:c.xl,xr:c.xr,kills:c.kills,cleaned:c.cleaned,taught:c.taught});
+ G.t=new Map(c.t.map(t=>[t.x+t.y*W,{...t,hit:0,cd:0}]));
+ Object.assign(G,{hp:c.hp||100,cycles:c.cycles,wave:c.wave,region:c.region,xl:c.xl,xr:c.xr,kills:c.kills,cleaned:c.cleaned,taught:c.taught});
  G.pressure=clampN((c.pressure||1)-(ease?.1:0),.75,1.3);
 }
 function setRegion(r){
@@ -366,8 +367,8 @@ function expand(){
  const side=G.region===1?G.first:(G.first==='l'?'r':'l');
  if(side==='l'){G.xl=0;G.newPort=2;}else{G.xr=20;G.newPort=3;}
  G.region++;G.unlockAt=performance.now();G.unlockSide=side;
- G.hp=100;G.freeze=false;
- for(const t of G.t.values()){t.sick=false;t.spread=0;t.hp=maxHp(t);}
+ G.hp=Math.min(100,Math.max(CP_PC_FLOOR,G.hp+(100-G.hp)*CP_HEAL));G.freeze=false;
+ for(const t of G.t.values()){t.spread=0;t.hp=Math.min(maxHp(t),t.hp+(maxHp(t)-t.hp)*CP_HEAL);}
  earn(30,PCX,PCY);
  G.reveal={at:performance.now(),title:'New area unlocked!',sub:'Careful, another server woke up.'};
  {const tx=side==='l'?px(1):px(19),prev={z:cam.z,cx:cam.cx,cy:cam.cy};
@@ -490,26 +491,35 @@ function adapt(){
  if(loss>=25||G.lostT>=3)d-=.08;
  G.pressure=clampN((G.pressure||1)+d,.75,1.3);
 }
+function spawnGap(k){
+ const r=(a,b)=>a+Math.random()*(b-a);
+ if(k==='glitch'&&G.queue[G.queue.length-1]==='glitch')return r(SPAWN.burst[0],SPAWN.burst[1]);
+ G.grp=(G.grp||0)-1;
+ if(G.grp<=0){G.grp=Math.round(r(SPAWN.group[0],SPAWN.group[1]));return r(SPAWN.pause[0],SPAWN.pause[1]);}
+ return r(SPAWN.gap[0],SPAWN.gap[1]);
+}
 function startWave(){
- G.wHp=G.hp;G.lostT=0;
- const w=waveCounts(G.wave++),list=[];
- for(const k in w)for(let i=0;i<w[k];i++)list.push(k);
+ G.wHp=G.hp;G.lostT=0;G.grp=0;
+ const w=waveCounts(G.wave++),list=[],gl=[];
+ for(const k in w)for(let i=0;i<w[k];i++)(k==='glitch'?gl:list).push(k);
  list.sort(()=>Math.random()-.5);
+ // Glitches arrive in quick bursts of 2-4, dropped at random points of the wave
+ for(let n=gl.length;n>0;){const b=Math.min(n,2+Math.floor(Math.random()*3));list.splice(Math.floor(Math.random()*(list.length+1)),0,...Array(b).fill('glitch'));n-=b;}
  speed=1;markIntroDone();
  G.screen='PLAY';
  G.queue=list;G.fight=true;G.timer=0;G.menu=null;G.newPort=null;
  sdkGameplayStart();
  sfx('waveStart');
 }
-function hurt(e,n){e.hp-=Math.max(1,n-(FOE[e.k].armor||0));e.flash=.08;}
+function hurt(e,n){if(e.boot>0)return;e.hp-=Math.max(1,n-(FOE[e.k].armor||0));e.flash=.08;}
 function update(dt){
  G.timer-=dt;
  if(G.queue.length&&G.timer<=0){
   const k=G.queue.pop(),[x,y]=spawnPort(),hp=FOE[k].hp*TOUGH[G.wave-1]*(1+((G.pressure||1)-1)*.5);
-  G.foes.push({k,x,y,tx:x,ty:y,hp,max:hp,flash:0,cool:1,spits:2,wait:0});G.timer=.7;burst(x,y,FOE[k].col,5);
+  G.foes.push({k,x,y,tx:x,ty:y,hp,max:hp,flash:0,cool:1,spits:2,wait:0,boot:k==='glitch'?GLITCH_BOOT[0]+Math.random()*(GLITCH_BOOT[1]-GLITCH_BOOT[0]):0});G.timer=spawnGap(k);burst(x,y,FOE[k].col,5);
  }
  for(const e of G.foes){
-  const F=FOE[e.k];e.flash-=dt;e.slow=(e.slow||0)-dt;
+  const F=FOE[e.k];e.flash-=dt;e.slow=(e.slow||0)-dt;e.boot-=dt;
   if(e.hp<=0)continue;
   if(e.k==='worm'){
    e.cool-=dt;e.wait-=dt;
@@ -553,7 +563,7 @@ function update(dt){
    if(victim(t)){t.spread+=dt/6;if(t.spread>=1){infect(victim(t));t.spread=0;}}
   }
   if(!T.range||t.cd>0)continue;
-  const pool=t.sick?[...G.t.values()].filter(o=>!o.sick):G.foes.filter(e=>e.hp>0);
+  const pool=t.sick?[...G.t.values()].filter(o=>!o.sick):G.foes.filter(e=>e.hp>0&&!(e.boot>0));
   const target=pool.find(o=>dist(o,t)<=T.range+(besideWall(t)?.5:0));
   if(!target)continue;
   t.cd=T.cd;t.aim=Math.atan2(target.y-t.y,target.x-t.x);t.shotAt=performance.now();
@@ -561,7 +571,7 @@ function update(dt){
   else G.fx.push({line:[t.x,t.y,target.x,target.y],col:t.sick?'#ff47c8':T.col,life:.1});
   sfx(T.splash?'blast':'gun');
   if(t.sick){target.hp-=dmgOf(t);target.hit=.1;if(target.hp<=0)remove(target,'#ff47c8');}
-  else if(T.splash){burst(target.x,target.y,T.col,12);for(const e of G.foes)if(dist(e,target)<=T.splash){hurt(e,dmgOf(t));if(T.slow)e.slow=slowOf(t);}}
+  else if(T.splash){burst(target.x,target.y,T.col,12);for(const e of G.foes)if(dist(e,target)<=T.splash&&!(e.boot>0)){hurt(e,dmgOf(t));if(T.slow)e.slow=slowOf(t);}}
   else hurt(target,dmgOf(t));
  }
  for(const e of G.foes)if(e.hp<=0&&!e.leaked){
@@ -1203,9 +1213,11 @@ function foe(e,x,y,col,now){
   if(e.wait>0){g.fillStyle=INK;g.beginPath();g.ellipse(9,0,3,4,0,0,7);g.fill();}
   else{g.beginPath();g.moveTo(8,-3);g.quadraticCurveTo(11,0,8,3);g.stroke();}
  }else if(e.k==='glitch'){
+  const ba=e.boot>0?.4+.25*Math.sin(now/45):1;
+  if(e.boot>0){g.strokeStyle='#5ff0ff';g.lineWidth=2;g.setLineDash([3,3]);g.beginPath();g.arc(0,0,15+Math.sin(now/90)*2,0,7);g.stroke();g.setLineDash([]);}
   g.rotate(a);
-  for(let i=3;i>=1;i--){g.globalAlpha=.35/i;g.fillStyle=col;g.beginPath();g.moveTo(-i*7+8,0);g.lineTo(-i*7-2,-6);g.lineTo(-i*7-6,0);g.lineTo(-i*7-2,6);g.closePath();g.fill();}
-  g.globalAlpha=1;
+  for(let i=3;i>=1;i--){g.globalAlpha=.35/i*ba;g.fillStyle=col;g.beginPath();g.moveTo(-i*7+8,0);g.lineTo(-i*7-2,-6);g.lineTo(-i*7-6,0);g.lineTo(-i*7-2,6);g.closePath();g.fill();}
+  g.globalAlpha=ba;
   const j=Math.sin(now/40)*1.2;
   g.fillStyle=col;g.strokeStyle=INK;g.lineWidth=2.4;g.beginPath();g.moveTo(11,j);g.lineTo(0,-8);g.lineTo(-9,-3);g.lineTo(-9,3);g.lineTo(0,8);g.closePath();g.fill();g.stroke();
   g.fillStyle='rgba(255,255,255,0.5)';g.fillRect(-4,-5+j,8,2);
