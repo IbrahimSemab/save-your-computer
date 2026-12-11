@@ -37,7 +37,7 @@ const SLATE_LIP='#121d26';
 const SANS='"Plus Jakarta Sans",system-ui,-apple-system,sans-serif';
 const MONO='"JetBrains Mono",ui-monospace,SFMono-Regular,monospace';
 
-let G,speed=1,mute=false,AC,intro=false,upHint=false;
+let G,speed=1,mute=false,AC,intro=false,upHint=false,best=0,resumed=false;
 // Local-only test shortcut: ?bits=500 (ignored on any real host such as CrazyGames)
 let DEBUG_BITS=0,DEBUG_REGION=1;
 try{if(['','localhost','127.0.0.1'].includes(location.hostname)){const q=new URLSearchParams(location.search);DEBUG_BITS=Math.min(9999,+q.get('bits')||0);DEBUG_REGION=Math.max(1,Math.min(3,+q.get('region')||1));}}catch(e){}
@@ -75,13 +75,23 @@ async function initCrazyGames(){
   if(!sdk)return;
   await sdk.init();
   sdkReady=true;
-  try{const d=sdkData();if(d){if(d.getItem('sti-intro'))intro=true;if(d.getItem('sti-mute')==='1')mute=true;}}catch(e){}
+  try{sdk.game.loadingStart&&sdk.game.loadingStart();requestAnimationFrame(()=>requestAnimationFrame(()=>{try{sdk.game.loadingStop&&sdk.game.loadingStop();}catch(e){}}));}catch(e){}
+  try{
+   const d=sdkData();
+   if(d){
+    if(d.getItem('sti-intro'))intro=true;if(d.getItem('sti-mute')==='1')mute=true;
+    best=Math.max(best,+d.getItem('sti-best')||0);
+    const r=d.getItem('sti-run');
+    if(!resumed&&r&&G&&G.wave===0&&!G.t.size&&!G.fight&&DEBUG_REGION===1&&loadRun(r))welcomeBack();
+   }
+  }catch(e){}
   syncSdkMute(sdk.game&&sdk.game.settings);
   if(sdk.game&&sdk.game.addSettingsChangeListener){
    sdk.game.addSettingsChangeListener(syncSdkMute);
   }
  }catch(e){}
 }
+function sdkHappy(){try{const sdk=window.CrazyGames&&window.CrazyGames.SDK;if(sdkReady&&sdk&&sdk.game&&sdk.game.happytime)sdk.game.happytime();}catch(e){}}
 function sdkGameplayStart(){
  if(gameplayActive)return;
  gameplayActive=true;
@@ -99,7 +109,24 @@ function sdkGameplayStop(){
  }catch(e){}
 }
 
-try{intro=!!localStorage.getItem('sti-intro');mute=localStorage.getItem('sti-mute')==='1';upHint=!!localStorage.getItem('sti-uphint');camHint=!!localStorage.getItem('sti-camhint');}catch(e){}
+try{intro=!!localStorage.getItem('sti-intro');mute=localStorage.getItem('sti-mute')==='1';upHint=!!localStorage.getItem('sti-uphint');camHint=!!localStorage.getItem('sti-camhint');best=+localStorage.getItem('sti-best')||0;}catch(e){}
+function welcomeBack(){resumed=true;intro=true;toast={text:"Welcome back! Let's keep going.",until:performance.now()+4500};}
+const RUN_V=1;
+function saveRun(){const c=G.cp;if(!c||(c.region===1&&c.wave===0))return;save('sti-run',JSON.stringify({v:RUN_V,first:G.first,cp:c}));}
+function clearRun(){save('sti-run','');}
+function loadRun(raw){
+ try{
+  const o=JSON.parse(raw);if(!o||o.v!==RUN_V||!o.cp||!Array.isArray(o.cp.t))return false;
+  const c=o.cp;if(!(c.region>=1&&c.region<=3)||!c.t.every(t=>TOW[t.k]))return false;
+  restoreCp(c,o.first==='r'?'r':'l');return true;
+ }catch(e){return false;}
+}
+function newRun(){clearRun();resetState('PLAY');}
+function recordBest(won){
+ const r=won?WAVES.length:Math.max(0,G.wave-1);
+ G.newBest=r>best&&r>0;
+ if(r>best){best=r;save('sti-best',String(best));}
+}
 function sdkData(){try{const d=window.CrazyGames&&window.CrazyGames.SDK&&window.CrazyGames.SDK.data;return sdkReady&&d?d:null;}catch(e){return null;}}
 function save(k,v){
  try{localStorage.setItem(k,v);}catch(e){}
@@ -318,8 +345,8 @@ function resetState(screen='PLAY'){
 }
 
 function snap(){return {t:[...G.t.values()].map(t=>({...t})),cycles:G.cycles,wave:G.wave,region:G.region,xl:G.xl,xr:G.xr,kills:G.kills,cleaned:G.cleaned,taught:G.taught};}
-function retryRegion(){
- const c=G.cp,first=G.first;
+function retryRegion(){restoreCp(G.cp,G.first);}
+function restoreCp(c,first){
  resetState('PLAY');
  G.first=first;G.cp=c;
  G.t=new Map(c.t.map(t=>[t.x+t.y*W,{...t,sick:false,spread:0,hit:0,cd:0}]));
@@ -342,6 +369,7 @@ function expand(){
  G.fx.push({x:PCX,y:PCY+2.1,vx:0,vy:-.15,col:'#4de89d',life:4,text:'New area unlocked!'},{x:PCX,y:PCY+2.8,vx:0,vy:-.15,col:'#ffbe3b',life:4,text:'Careful, another server woke up.'});
  if(!camHint){camHint=true;save('sti-camhint','1');toast={text:'Look around! Drag to move, pinch to zoom.',until:performance.now()+6000};}
  G.cp=snap();
+ saveRun();sdkHappy();
 }
 function enterTutorial(){
  resetState('TUTORIAL');
@@ -521,11 +549,11 @@ function update(dt){
   const F=FOE[e.k];G.kills++;earn(F.pay,e.x,e.y,2);burst(e.x,e.y,F.col,10);sfx('kill',e.k);
  }
  G.foes=G.foes.filter(e=>e.hp>0);
- if(G.hp<=0){G.over='lost';G.hp=0;sdkGameplayStop();sfx('lose');}
+ if(G.hp<=0){G.over='lost';G.hp=0;recordBest(false);sdkGameplayStop();sfx('lose');}
  else if(!G.queue.length&&!G.foes.length){
   G.fight=false;G.shots=[];earn(15,PCX,PCY);say(PCX,PCY-1.7,'Phew, cleared!','#4de89d');
   if(!upHint&&G.screen==='PLAY'&&[...G.t.values()].some(t=>lvl(t)<3)){upHint=true;save('sti-uphint','1');G.fx.push({x:PCX,y:PCY+2.2,vx:0,vy:-.2,col:'#ffd45a',life:3.2,text:'Tap a defense to upgrade it!'});}
-  if(G.wave===WAVES.length){G.over='won';sdkGameplayStop();sfx('win');}
+  if(G.wave===WAVES.length){G.over='won';clearRun();recordBest(true);sdkHappy();sdkGameplayStop();sfx('win');}
   else{if(REGION_END.includes(G.wave))expand();sfx('waveClear');}
  }
 }
@@ -590,7 +618,7 @@ const RETRY_BTN={x:236,y:554,w:204,h:52},NEWRUN_BTN={x:460,y:554,w:204,h:52};
 function activatePauseAction(id){
  if(id==='resume'){resumeGame();}
  else if(id==='sound'){toggleMute();}
- else if(id==='restart'){resetState('PLAY');sfx('click');}
+ else if(id==='restart'){newRun();sfx('click');}
  else if(id==='howto'){enterTutorial();sfx('click');}
 }
 
@@ -735,8 +763,8 @@ function handleTap(ev){
    const ux=fx-UOFF,uy=fy,fs=V.fs;
    if(G.over==='lost'&&G.region>1){
     if(hitT(RETRY_BTN,ux,uy,fs)){retryRegion();sfx('click');}
-    else if(hitT(NEWRUN_BTN,ux,uy,fs)){resetState('PLAY');sfx('click');}
-   }else if(hitT(AGAIN_PLAY,ux,uy,fs)){resetState('PLAY');sfx('click');}
+    else if(hitT(NEWRUN_BTN,ux,uy,fs)){newRun();sfx('click');}
+   }else if(hitT(AGAIN_PLAY,ux,uy,fs)){newRun();sfx('click');}
   }
   return;
  }
@@ -1473,6 +1501,9 @@ function endingPanel(now,s,lost,col){
   text(a,275,372+i*42,'#b8cfd8',17,false,'left');
   text(b,625,372+i*42,'#fff',21,true,'right');
  });
+ text('Best wave',275,498,'#b8cfd8',17,false,'left');
+ text(best+' / '+WAVES.length,625,498,'#fff',21,true,'right');
+ if(G.newBest)text('New best!',450,526,'#ffbe3b',15);
  if(lost&&G.region>1){
   const a=hitT(RETRY_BTN,hover.mx,hover.my,V.fs),b=hitT(NEWRUN_BTN,hover.mx,hover.my,V.fs);
   panel(RETRY_BTN.x,RETRY_BTN.y,RETRY_BTN.w,RETRY_BTN.h,col,'#1f6b4e','#103a2a',11,false,a);
@@ -1759,7 +1790,9 @@ if(G.screen==='TUTORIAL'&&!G.fight&&!tutPlan().done){
 }
 
 initCrazyGames();
+let rawRun='';try{rawRun=localStorage.getItem('sti-run')||'';}catch(e){}
 resetState(intro?'PLAY':'TUTORIAL');
+if(rawRun&&DEBUG_REGION===1&&loadRun(rawRun))welcomeBack();
 if(DEBUG_REGION>1){resetState('PLAY');setRegion(DEBUG_REGION);}
 resize();
 requestAnimationFrame(loop);
