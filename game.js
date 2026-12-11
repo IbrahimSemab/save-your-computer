@@ -4,28 +4,29 @@ const inPC=(x,y)=>x>=10&&x<=11&&y>=4&&y<=5;
 const TOW={
  wall:{name:'Wall',cost:5,clean:3,hp:90,col:'#849ca8'},
  scan:{name:'Gun',cost:25,clean:12,hp:60,col:'#45d9ff',range:2.8,dmg:8,cd:.4},
- blast:{name:'Blaster',cost:40,clean:20,hp:70,col:'#ff9f38',range:2.5,dmg:28,cd:1.5,splash:1.1,slow:2}
+ blast:{name:'Blaster',cost:60,clean:20,hp:70,col:'#ff9f38',range:2.5,dmg:28,cd:1.5,splash:1.1,slow:2}
 };
 const FOE={
  bug:{hp:28,sp:1.5,dps:6,wall:12,pay:4,hit:5,col:'#ff545e',r:11},
  worm:{hp:80,sp:1.1,dps:6,wall:12,pay:9,hit:8,col:'#ff47c8',r:11},
- brute:{hp:190,sp:.7,dps:24,wall:2,pay:15,hit:15,col:'#f08c2b',r:19}
+ brute:{hp:330,sp:.7,dps:36,wall:2,pay:15,hit:15,col:'#f08c2b',r:19,armor:3},
+ glitch:{hp:14,sp:3,dps:4,wall:4,pay:3,hit:4,col:'#5ff0ff',r:8}
 };
 const WAVES=[
  {bug:7},
  {bug:14},
- {bug:12,worm:3},
- {bug:14,brute:3},
- {bug:16,worm:5,brute:2},
- {bug:20,worm:6,brute:5},
- {bug:28,worm:9,brute:7},
- {bug:34,worm:12,brute:11},
- {bug:36,worm:14,brute:12},
- {bug:40,worm:16,brute:14},
- {bug:44,worm:18,brute:16},
- {bug:48,worm:20,brute:18}
+ {bug:12,worm:3,glitch:4},
+ {bug:14,brute:2,glitch:5},
+ {bug:16,worm:5,brute:2,glitch:6},
+ {bug:20,worm:6,brute:4,glitch:8},
+ {bug:28,worm:9,brute:5,glitch:9},
+ {bug:34,worm:12,brute:8,glitch:12},
+ {bug:36,worm:14,brute:8,glitch:12},
+ {bug:40,worm:16,brute:10,glitch:14},
+ {bug:44,worm:18,brute:11,glitch:16},
+ {bug:48,worm:20,brute:13,glitch:18}
 ];
-const TOUGH=[1,1.1,1.2,1.3,1.45,1.6,1.8,2,2.2,2.45,2.7,3];
+const TOUGH=[1,1.15,1.3,1.5,1.7,1.95,2.2,2.5,2.85,3.2,3.6,4];
 
 // Theme constants: Chunky Retro-Hardware Toybox
 const INK='#081219';
@@ -39,8 +40,8 @@ const MONO='"JetBrains Mono",ui-monospace,SFMono-Regular,monospace';
 
 let G,speed=1,mute=false,AC,intro=false,upHint=false,best=0,resumed=false;
 // Local-only test shortcut: ?bits=500 (ignored on any real host such as CrazyGames)
-let DEBUG_BITS=0,DEBUG_REGION=1;
-try{if(['','localhost','127.0.0.1'].includes(location.hostname)){const q=new URLSearchParams(location.search);DEBUG_BITS=Math.min(9999,+q.get('bits')||0);DEBUG_REGION=Math.max(1,Math.min(3,+q.get('region')||1));}}catch(e){}
+let DEBUG_BITS=0,DEBUG_REGION=1,DEBUG_PRESSURE=0;
+try{if(['','localhost','127.0.0.1'].includes(location.hostname)){const q=new URLSearchParams(location.search);DEBUG_BITS=Math.min(9999,+q.get('bits')||0);DEBUG_REGION=Math.max(1,Math.min(3,+q.get('region')||1));DEBUG_PRESSURE=+q.get('pressure')||0;}}catch(e){}
 let V={w:BW,h:BH,dpr:1,s:1,fs:1,fox:0,foy:0,ox:0,oy:0};
 // Camera: zoom 1 = Fit (whole board); V.s/V.ox/V.oy are the effective transform, V.fs/fox/foy the fit one (used by overlays)
 const ZMAX=1.8,cam={z:1,cx:BW/2,cy:HUD_H+H*S/2},clampN=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -335,23 +336,25 @@ function resetState(screen='PLAY'){
   menu:null,timer:0,shake:0,surge:0,kills:0,cleaned:0,overAt:null,
   over:null,shots:[],freeze:false,taught:false,
   screen,tutStep:1,
-  xl:3,xr:17,region:1,first:Math.random()<.5?'l':'r',newPort:null,unlockAt:0,unlockSide:null,cp:null
+  pressure:1,wHp:100,lostT:0,xl:3,xr:17,region:1,first:Math.random()<.5?'l':'r',newPort:null,unlockAt:0,unlockSide:null,cp:null
  };
  if(DEBUG_BITS)G.cycles=DEBUG_BITS;
+ if(DEBUG_PRESSURE)G.pressure=clampN(DEBUG_PRESSURE,.5,2);
  G.cp=snap();
  if(camInit)camSmart();
  if(screen==='PLAY')sdkGameplayStart();
  else sdkGameplayStop();
 }
 
-function snap(){return {t:[...G.t.values()].map(t=>({...t})),cycles:G.cycles,wave:G.wave,region:G.region,xl:G.xl,xr:G.xr,kills:G.kills,cleaned:G.cleaned,taught:G.taught};}
-function retryRegion(){restoreCp(G.cp,G.first);}
-function restoreCp(c,first){
+function snap(){return {pressure:G.pressure,t:[...G.t.values()].map(t=>({...t})),cycles:G.cycles,wave:G.wave,region:G.region,xl:G.xl,xr:G.xr,kills:G.kills,cleaned:G.cleaned,taught:G.taught};}
+function retryRegion(){restoreCp(G.cp,G.first,true);}
+function restoreCp(c,first,ease){
  resetState('PLAY');
  G.first=first;G.cp=c;
  G.t=new Map(c.t.map(t=>[t.x+t.y*W,{...t,sick:false,spread:0,hit:0,cd:0}]));
  for(const t of G.t.values())t.hp=maxHp(t);
  Object.assign(G,{cycles:c.cycles,wave:c.wave,region:c.region,xl:c.xl,xr:c.xr,kills:c.kills,cleaned:c.cleaned,taught:c.taught});
+ G.pressure=clampN((c.pressure||1)-(ease?.1:0),.75,1.3);
 }
 function setRegion(r){
  G.region=r;G.wave=(r-1)*4;
@@ -474,8 +477,22 @@ function infect(t){
 }
 const victim=t=>D.map(([a,b])=>inside(t.x+a,t.y+b)&&at(t.x+a,t.y+b)).find(n=>n&&!n.sick);
 
+// Hidden adaptive pressure: nudges the next wave's size and toughness to the player's level
+function waveCounts(i){
+ const P=G.pressure||1,o={};
+ for(const k in WAVES[i])o[k]=i<2?WAVES[i][k]:Math.max(1,Math.round(WAVES[i][k]*P));
+ return o;
+}
+function adapt(){
+ const loss=G.wHp-G.hp;let d=0;
+ if(loss<=0&&G.lostT===0)d+=.06;
+ if(G.cycles>=150)d+=.04;
+ if(loss>=25||G.lostT>=3)d-=.08;
+ G.pressure=clampN((G.pressure||1)+d,.75,1.3);
+}
 function startWave(){
- const w=WAVES[G.wave++],list=[];
+ G.wHp=G.hp;G.lostT=0;
+ const w=waveCounts(G.wave++),list=[];
  for(const k in w)for(let i=0;i<w[k];i++)list.push(k);
  list.sort(()=>Math.random()-.5);
  speed=1;markIntroDone();
@@ -484,11 +501,11 @@ function startWave(){
  sdkGameplayStart();
  sfx('waveStart');
 }
-function hurt(e,n){e.hp-=n;e.flash=.08;}
+function hurt(e,n){e.hp-=Math.max(1,n-(FOE[e.k].armor||0));e.flash=.08;}
 function update(dt){
  G.timer-=dt;
  if(G.queue.length&&G.timer<=0){
-  const k=G.queue.pop(),[x,y]=spawnPort(),hp=FOE[k].hp*TOUGH[G.wave-1];
+  const k=G.queue.pop(),[x,y]=spawnPort(),hp=FOE[k].hp*TOUGH[G.wave-1]*(1+((G.pressure||1)-1)*.5);
   G.foes.push({k,x,y,tx:x,ty:y,hp,max:hp,flash:0,cool:1,spits:2,wait:0});G.timer=.7;burst(x,y,FOE[k].col,5);
  }
  for(const e of G.foes){
@@ -515,7 +532,7 @@ function update(dt){
    const [nx,ny]=step(e.x,e.y,field(F.wall),F.wall),t=at(nx,ny);
    if(t){
     t.hp-=F.dps*dt;t.hit=.1;
-    if(t.hp<=0)remove(t,TOW[t.k].col);
+    if(t.hp<=0){G.lostT++;remove(t,TOW[t.k].col);}
     continue;
    }
    e.tx=nx;e.ty=ny;
@@ -553,7 +570,7 @@ function update(dt){
  G.foes=G.foes.filter(e=>e.hp>0);
  if(G.hp<=0){G.over='lost';G.hp=0;recordBest(false);sdkGameplayStop();sfx('lose');}
  else if(!G.queue.length&&!G.foes.length){
-  G.fight=false;G.shots=[];earn(15,PCX,PCY);say(PCX,PCY-1.7,'Phew, cleared!','#4de89d');
+  G.fight=false;G.shots=[];adapt();earn(15,PCX,PCY);say(PCX,PCY-1.7,'Phew, cleared!','#4de89d');
   if(!upHint&&G.screen==='PLAY'&&[...G.t.values()].some(t=>lvl(t)<3)){upHint=true;save('sti-uphint','1');G.fx.push({x:PCX,y:PCY+2.2,vx:0,vy:-.2,col:'#ffd45a',life:3.2,text:'Tap a defense to upgrade it!'});}
   if(G.wave===WAVES.length){G.over='won';clearRun();recordBest(true);sdkHappy();sdkGameplayStop();sfx('win');}
   else{if(REGION_END.includes(G.wave))expand();sfx('waveClear');}
@@ -1185,6 +1202,14 @@ function foe(e,x,y,col,now){
   g.strokeStyle=INK;g.lineWidth=2.5;
   if(e.wait>0){g.fillStyle=INK;g.beginPath();g.ellipse(9,0,3,4,0,0,7);g.fill();}
   else{g.beginPath();g.moveTo(8,-3);g.quadraticCurveTo(11,0,8,3);g.stroke();}
+ }else if(e.k==='glitch'){
+  g.rotate(a);
+  for(let i=3;i>=1;i--){g.globalAlpha=.35/i;g.fillStyle=col;g.beginPath();g.moveTo(-i*7+8,0);g.lineTo(-i*7-2,-6);g.lineTo(-i*7-6,0);g.lineTo(-i*7-2,6);g.closePath();g.fill();}
+  g.globalAlpha=1;
+  const j=Math.sin(now/40)*1.2;
+  g.fillStyle=col;g.strokeStyle=INK;g.lineWidth=2.4;g.beginPath();g.moveTo(11,j);g.lineTo(0,-8);g.lineTo(-9,-3);g.lineTo(-9,3);g.lineTo(0,8);g.closePath();g.fill();g.stroke();
+  g.fillStyle='rgba(255,255,255,0.5)';g.fillRect(-4,-5+j,8,2);
+  for(const s of [-1,1]){ball(3,s*3.5,3,'#fff');circle(4,s*3.5,1.3,INK,true);}
  }else{
   const stomp=Math.abs(Math.sin(now/220));g.translate(0,-stomp*4);
   for(const s of [-1,1])box(s*11-7,12+stomp*4-(s>0?stomp*5:0),14,10,4,'#7a4410');
@@ -1575,7 +1600,7 @@ function drawTopHud(){
  }
 
  // Wave info module
- const next=WAVES[G.fight?G.wave-1:G.wave];
+ const wIdx=G.fight?G.wave-1:G.wave,next=WAVES[wIdx]&&waveCounts(wIdx);
  if(next){
   const Wv=B.wave,cx0=Wv.x+Wv.w/2;
   panel(Wv.x,Wv.y,Wv.w,Wv.h,'#ff545e',SLATE_TOP,SLATE_LIP,10,true);
@@ -1661,10 +1686,6 @@ function draw(now){
     g.beginPath();g.moveTo(x,y);g.lineTo(x+(px(v.x)-x)*t.spread,y+(py(v.y)-y)*t.spread);g.stroke();
     g.setLineDash([]);
    }
-  }
-  const lv=lvl(t);
-  if(lv>1&&!t.sick){
-   for(let i=0;i<lv;i++)ball(x-(lv-1)*5+i*10,y-30,3.4,'#ffd45a');
   }
   const mh=maxHp(t);
   if(t.hp<mh){
@@ -1821,7 +1842,7 @@ function loop(now){
   camT=null;camTouched=performance.now();applyCam();
  }
 if(G.screen==='TUTORIAL'&&!G.fight&&!tutPlan().done){
-  const hasSh=[...G.t.values()].some(t=>TOW[t.k].range),need=hasSh?5:40;
+  const hasSh=[...G.t.values()].some(t=>TOW[t.k].range),need=hasSh?5:60;
   if(G.cycles<need)G.cycles=need;
  }
  if((G.screen==='PLAY'||G.screen==='TUTORIAL')&&!G.freeze){
