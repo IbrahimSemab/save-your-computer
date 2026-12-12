@@ -49,11 +49,11 @@ let V={w:BW,h:BH,dpr:1,s:1,fs:1,fox:0,foy:0,ox:0,oy:0};
 const ZMAX=1.8,cam={z:1,cx:BW/2,cy:HUD_H+H*S/2},clampN=(v,a,b)=>Math.max(a,Math.min(b,v));
 let camBack=null,camTouched=0,camT=null,camInit=false,camLand=null,camHint=false,toast=null;
 let hover={mx:-999,my:-999,sx:-999,sy:-999,fx:-999,fy:-999};
-const HH=54; // screen-pixel height of the HUD band
+const HH=0; // no HUD band: chips float in the corners
 let pauseFocus=-1;
 
 // CrazyGames SDK v3 state
-let sdkReady=false,sdkMute=false,gameplayActive=false;
+let cgEnv='',sdkReady=false,sdkMute=false,gameplayActive=false;
 try{
  if(new URLSearchParams(location.search).get('muteAudio')==='true')sdkMute=true;
 }catch(e){}
@@ -75,9 +75,9 @@ function syncSdkMute(settings){
 async function initCrazyGames(){
  try{
   const sdk=window.CrazyGames&&window.CrazyGames.SDK;
-  if(!sdk)return;
+  if(!sdk){cgEnv='none';uiMobile();return;}
   await sdk.init();
-  sdkReady=true;
+  sdkReady=true;cgEnv=String(sdk.environment||'unknown');uiMobile();
   try{sdk.game.loadingStart&&sdk.game.loadingStart();requestAnimationFrame(()=>requestAnimationFrame(()=>{try{sdk.game.loadingStop&&sdk.game.loadingStop();}catch(e){}}));}catch(e){}
   try{
    const d=sdkData();
@@ -92,7 +92,7 @@ async function initCrazyGames(){
   if(sdk.game&&sdk.game.addSettingsChangeListener){
    sdk.game.addSettingsChangeListener(syncSdkMute);
   }
- }catch(e){}
+ }catch(e){cgEnv=cgEnv||'none';uiMobile();}
 }
 function sdkHappy(){try{const sdk=window.CrazyGames&&window.CrazyGames.SDK;if(sdkReady&&sdk&&sdk.game&&sdk.game.happytime)sdk.game.happytime();}catch(e){}}
 function sdkGameplayStart(){
@@ -621,9 +621,9 @@ const spawnPort=()=>{const a=G.wave<2?[PORTS[0]]:activePorts();return a[G.queue.
 // Top HUD hitboxes (dedicated 64px bar, icon-only Pause button, no Sound on main screen)
 // Screen-space HUD boxes (real pixels, never scaled with the board)
 function hudL(){
- const w=V.w,lim=G.fight?290:146,wpw=Math.max(150,Math.min(310,w-450));
- return {bits:{x:8,y:3,w:124,h:44},ff:{x:140,y:3,w:136,h:44},wave:{x:Math.max(lim,(w-wpw)/2),y:2,w:wpw,h:48},
-  pause:{x:w-52,y:3,w:44,h:44},skip:{x:w-150,y:3,w:142,h:44}};
+ const w=V.w,wpw=Math.max(120,Math.min(190,w-128-8-126-12));
+ return {bits:{x:8,y:3,w:112,h:44},wave:{x:128,y:3,w:wpw,h:46},
+  ff:{x:w-52-114,y:3,w:106,h:44},pause:{x:w-52,y:3,w:44,h:44},skip:{x:w-84,y:5,w:76,h:38}};
 }
 // Touch-friendly hit test: grows small board-space buttons to at least 44 screen px
 function hitT(o,x,y,sc=V.s){const k=44/sc,px_=Math.max(0,(k-o.w)/2),py_=Math.max(0,(k-o.h)/2);return x>=o.x-px_&&x<o.x+o.w+px_&&y>=o.y-py_&&y<o.y+o.h+py_;}
@@ -634,15 +634,15 @@ const TUT_NEXT_BTN={x:722,y:644,w:122,h:38};
 
 // Pause menu 2x2 tactile mechanical keycap grid inside retro CRT console
 const PAUSE_BTNS=[
- {x:272,y:274,w:171,h:107,id:'resume'},
- {x:457,y:274,w:171,h:107,id:'sound'},
- {x:272,y:395,w:171,h:107,id:'restart'},
- {x:457,y:395,w:171,h:107,id:'howto'}
+ {x:158,y:286,w:137,h:107,id:'resume'},
+ {x:307,y:286,w:137,h:107,id:'sound'},
+ {x:456,y:286,w:137,h:107,id:'restart'},
+ {x:605,y:286,w:137,h:107,id:'howto'}
 ];
 
 // Ending button
-const AGAIN_PLAY={x:350,y:554,w:200,h:52};
-const RETRY_BTN={x:236,y:554,w:204,h:52},NEWRUN_BTN={x:460,y:554,w:204,h:52};
+const AGAIN_PLAY={x:420,y:418,w:240,h:50};
+const RETRY_BTN={x:364,y:418,w:172,h:50},NEWRUN_BTN={x:552,y:418,w:172,h:50};
 
 function activatePauseAction(id){
  if(id==='resume'){resumeGame();}
@@ -667,7 +667,7 @@ function applyCam(){
  cam.z=clampN(cam.z,1,ZMAX);V.s=V.fs*cam.z;
  const vw=V.w/V.s,vh=(V.h-HH)/V.s;
  cam.cx=vw>=BW?BW/2:clampN(cam.cx,vw/2,BW-vw/2);
- cam.cy=vh>=H*S?HUD_H+H*S/2:clampN(cam.cy,HUD_H+vh/2,BH-vh/2);
+ cam.cy=vh>=H*S?HUD_H+H*S/2:clampN(cam.cy,HUD_H+vh/2-(cam.z>1.01?48/V.s:0),BH-vh/2);
  V.ox=V.w/2-cam.cx*V.s;V.oy=HH+(V.h-HH)/2-cam.cy*V.s;
 }
 function camSmart(){
@@ -806,14 +806,14 @@ window.addEventListener('keyup',e=>keysDown.delete(e.key.toLowerCase()));
 window.addEventListener('blur',()=>keysDown.clear());
 
 function handleTap(ev){
- const {mx,my,sx,sy,fx,fy}=toBoard(ev),HB=hudL();
+ const {mx,my,sx,sy}=toBoard(ev),HB=hudL(),{ux,uy,s:ous}=ovPt(sx,sy);
  try{initAudio();}catch(e){}
 
  // Pause Menu interactions
  if(G.screen==='PAUSE'){
   if(hit(HB.pause,sx,sy,HB.pause.w,HB.pause.h)){resumeGame();return;}
   for(const b of PAUSE_BTNS){
-   if(hit(b,fx-UOFF,fy,b.w,b.h)){activatePauseAction(b.id);return;}
+   if(hit(b,ux,uy,b.w,b.h)){activatePauseAction(b.id);return;}
   }
   return;
  }
@@ -821,7 +821,7 @@ function handleTap(ev){
  // Ending Screen interactions
  if(G.over){
   if(performance.now()-G.overAt>1400){
-   const ux=fx-UOFF,uy=fy,fs=V.fs;
+   const fs=ous;
    if(G.over==='lost'&&G.region>1){
     if(hitT(RETRY_BTN,ux,uy,fs)){retryRegion();sfx('click');}
     else if(hitT(NEWRUN_BTN,ux,uy,fs)){newRun();sfx('click');}
@@ -850,6 +850,7 @@ function handleTap(ev){
   const cr=Math.max(30,24/V.s),c=cleanButtons().find(c=>Math.hypot(mx-c.x,my-c.y-4)<=cr);
   if(c)return clean(c);
  }
+ if(hit(HB.bits,sx,sy,HB.bits.w,HB.bits.h)||(WAVES[G.fight?G.wave-1:G.wave]&&hit(HB.wave,sx,sy,HB.wave.w,HB.wave.h))){G.menu=null;return;}
  if(G.freeze)return;
  const o=options().find(o=>hit(o,mx,my,80*o.sc,68*o.sc));
  if(o){o.go();G.menu=null;return;}
@@ -958,9 +959,20 @@ function panel(x,y,w,h,col,fill=SLATE_TOP,lip=SLATE_LIP,rad=11,screws=false,hove
  if(screws){screw(x+8,y+dy+8,2.2);screw(x+w-8,y+dy+8,2.2);}
  g.restore();
 }
-let OVX=0;
+let OVX=0,OVS=1;
 let CT=null;
-function ovl(fn){g.save();g.setTransform(V.dpr,0,0,V.dpr,0,0);g.translate(V.fox,V.foy);g.scale(V.fs,V.fs);g.translate(UOFF,0);CT={s:V.fs,ox:V.fox,oy:V.foy};OVX=UOFF;const hs=hover;hover={...hover,mx:hover.fx-UOFF,my:hover.fy};try{fn();}finally{hover=hs;OVX=0;CT=null;g.restore();}}
+// Overlays are laid out in a fixed 900-wide design space, then scaled to real screen pixels per overlay
+const OVB={pause:{cx:450,cy:312,w:670,h:250},end:{cx:450,cy:340,w:620,h:320},
+ tut:{cx:440,by:704,w:850,h:84,bottom:true,max:1.5},frz:{cx:450,ty:70,w:780,h:80,top:true,max:1.5}};
+function ovGeo(){
+ const k=G.over?'end':G.screen==='PAUSE'?'pause':G.screen==='TUTORIAL'?'tut':(G.freeze&&G.screen==='PLAY')?'frz':null;
+ if(!k)return null;
+ const b=OVB[k],s=Math.max(.3,Math.min(V.w*.95/b.w,(b.top||b.bottom?V.h*.4:V.h*.94)/b.h,b.max||1.8));
+ const tx=V.w/2-s*b.cx,ty=b.bottom?V.h-8-s*b.by:b.top?54-s*b.ty:V.h/2-s*b.cy;
+ return {s,tx,ty};
+}
+function ovPt(sx,sy){const o=ovGeo();return o?{ux:(sx-o.tx)/o.s,uy:(sy-o.ty)/o.s,s:o.s}:{ux:-999,uy:-999,s:1};}
+function ovl(fn){const o=ovGeo();if(!o)return;g.save();g.setTransform(V.dpr,0,0,V.dpr,0,0);g.translate(o.tx,o.ty);g.scale(o.s,o.s);CT={s:o.s,ox:o.tx,oy:o.ty};OVX=0;OVS=o.s;const hs=hover;hover={...hover,mx:(hover.sx-o.tx)/o.s,my:(hover.sy-o.ty)/o.s};try{fn();}finally{hover=hs;CT=null;g.restore();}}
 function fullRect(fill){
  const T=CT||V,x=-T.ox/T.s-2-OVX,y=-T.oy/T.s-2,w=V.w/T.s+4,h=V.h/T.s+4;
  g.fillStyle=fill;g.fillRect(x,y,w,h);
@@ -1331,24 +1343,18 @@ function drawPointerArrow(x,y,now){
 // Chunky cartoon-outlined icons for top bar & Pause Console keycaps
 function drawMuteIcon(cx,cy,muted,sc=1){
  g.save();g.translate(cx,cy);g.scale(sc,sc);
- g.lineJoin=g.lineCap='round';
- // Speaker cone
- g.fillStyle='#ffffff';g.strokeStyle=INK;g.lineWidth=2.6;
+ g.lineJoin=g.lineCap='round';g.strokeStyle=INK;g.lineWidth=2.6;
+ // Speaker: one outlined shape, same stroke weight as the waves
+ g.fillStyle='#ffffff';
  g.beginPath();
- g.moveTo(-11,-5);g.lineTo(-5,-5);g.lineTo(3,-11);g.lineTo(3,11);g.lineTo(-5,5);g.lineTo(-11,5);
+ g.moveTo(-13,-5);g.lineTo(-7,-5);g.lineTo(1,-12);g.lineTo(1,12);g.lineTo(-7,5);g.lineTo(-13,5);
  g.closePath();g.fill();g.stroke();
+ g.fillStyle='none';
  if(muted){
-  // Chunky outlined X badge
-  g.lineWidth=5.5;g.strokeStyle=INK;
-  g.beginPath();g.moveTo(7,-5);g.lineTo(14,5);g.moveTo(14,-5);g.lineTo(7,5);g.stroke();
-  g.lineWidth=2.6;g.strokeStyle='#ffbe3b';
-  g.beginPath();g.moveTo(7,-5);g.lineTo(14,5);g.moveTo(14,-5);g.lineTo(7,5);g.stroke();
+  g.beginPath();g.moveTo(7,-5);g.lineTo(16,5);g.moveTo(16,-5);g.lineTo(7,5);g.stroke();
  }else{
-  // Outlined soundwave arcs
-  for(const r of [6,10.5]){
-   g.lineWidth=5.2;g.strokeStyle=INK;g.beginPath();g.arc(3,0,r,-0.82,0.82);g.stroke();
-   g.lineWidth=2.3;g.strokeStyle='#ffffff';g.beginPath();g.arc(3,0,r,-0.82,0.82);g.stroke();
-  }
+  g.beginPath();g.arc(1,0,7.5,-.95,.95);g.stroke();
+  g.beginPath();g.arc(1,0,13.5,-.95,.95);g.stroke();
  }
  g.restore();
 }
@@ -1369,15 +1375,15 @@ function drawPlayIcon(cx,cy){
 }
 function drawRestartIcon(cx,cy){
  g.save();g.translate(cx,cy);g.lineCap=g.lineJoin='round';
- // Thick ribbon arc with dark outline
- g.lineWidth=8.5;g.strokeStyle=INK;
- g.beginPath();g.arc(-1,1,11.5,-1.05,Math.PI*1.32);g.stroke();
- g.lineWidth=4.2;g.strokeStyle='#ffffff';
- g.beginPath();g.arc(-1,1,11.5,-1.05,Math.PI*1.32);g.stroke();
- // Bold outlined arrowhead
- g.fillStyle='#ffffff';g.strokeStyle=INK;g.lineWidth=2.6;
- g.beginPath();g.moveTo(4,-16);g.lineTo(15,-9);g.lineTo(5,-1);g.closePath();
- g.fill();g.stroke();
+ g.strokeStyle=INK;g.lineWidth=3.2;
+ const r=12,a1=-1.15,a2=a1+Math.PI*1.62;
+ g.beginPath();g.arc(0,0,r,a1,a2);g.stroke();
+ // open arrowhead at the end of the arc, same stroke weight
+ const ex=Math.cos(a2)*r,ey=Math.sin(a2)*r,tx=-Math.sin(a2),ty=Math.cos(a2),bx=-tx,by=-ty;
+ const rot=(x,y,a)=>[x*Math.cos(a)-y*Math.sin(a),x*Math.sin(a)+y*Math.cos(a)];
+ const hx=ex+tx*4,hy=ey+ty*4,L=8;
+ const [p1x,p1y]=rot(bx,by,.75),[p2x,p2y]=rot(bx,by,-.75);
+ g.beginPath();g.moveTo(hx+p1x*L,hy+p1y*L);g.lineTo(hx,hy);g.lineTo(hx+p2x*L,hy+p2y*L);g.stroke();
  g.restore();
 }
 function drawGuideIcon(cx,cy){
@@ -1483,52 +1489,40 @@ function drawKeycap(b,face,lip,rim,hov,foc){
 
 function drawPauseMenu(now){
  fullRect('rgba(5,10,14,0.74)');
-
- // Molded cream ABS hardware console housing (matching Your PC)
  g.save();
  g.fillStyle='rgba(4,10,14,0.56)';
- g.beginPath();g.roundRect(236,162,436,398,20);g.fill();
+ g.beginPath();g.roundRect(130,206,648,224,20);g.fill();
  g.fillStyle=CASE_LIP;g.strokeStyle=INK;g.lineWidth=3;
- g.beginPath();g.roundRect(232,160,436,394,18);g.fill();g.stroke();
+ g.beginPath();g.roundRect(126,204,648,224,18);g.fill();g.stroke();
  g.fillStyle=CASE_MID;
- g.beginPath();g.roundRect(232,152,436,392,18);g.fill();g.stroke();
+ g.beginPath();g.roundRect(126,196,648,224,18);g.fill();g.stroke();
  g.fillStyle=CASE_TOP;
- g.beginPath();g.roundRect(235,155,430,382,16);g.fill();
-
- // Glossy cream plastic top edge + side cooling louver vents
+ g.beginPath();g.roundRect(129,199,642,212,16);g.fill();
  g.strokeStyle='#fffaf0';g.lineWidth=2.5;g.lineCap='round';
- g.beginPath();g.moveTo(256,159);g.lineTo(644,159);g.stroke();
+ g.beginPath();g.moveTo(150,201);g.lineTo(700,201);g.stroke();
  g.fillStyle='#a89f8b';
- for(let i=0;i<4;i++)g.fillRect(654,186+i*7,7,3);
-
- // Recessed dark CRT bezel & glowing phosphor screen header
+ for(let i=0;i<4;i++)g.fillRect(750,218+i*7,7,3);
+ // phosphor screen header
  g.fillStyle='#1a242b';g.strokeStyle=INK;g.lineWidth=2.8;
- g.beginPath();g.roundRect(256,172,388,70,11);g.fill();g.stroke();
+ g.beginPath();g.roundRect(146,208,596,58,11);g.fill();g.stroke();
  g.save();
- g.beginPath();g.roundRect(262,178,376,58,8);g.clip();
- const sg=g.createLinearGradient(0,178,0,236);
+ g.beginPath();g.roundRect(152,214,584,46,8);g.clip();
+ const sg=g.createLinearGradient(0,214,0,260);
  sg.addColorStop(0,'#63f5aa');sg.addColorStop(1,'#279e65');
- g.fillStyle=sg;g.fillRect(262,178,376,58);
+ g.fillStyle=sg;g.fillRect(152,214,584,46);
  g.fillStyle='rgba(0,0,0,0.08)';
- for(let y=180;y<236;y+=4)g.fillRect(262,y,376,1);
+ for(let y=216;y<260;y+=4)g.fillRect(152,y,584,1);
  g.fillStyle='#ffffff28';
- g.beginPath();g.moveTo(262,178);g.lineTo(318,178);g.lineTo(262,234);g.fill();
+ g.beginPath();g.moveTo(152,214);g.lineTo(206,214);g.lineTo(152,258);g.fill();
  g.restore();
  g.strokeStyle=INK;g.lineWidth=2.2;
- g.beginPath();g.roundRect(262,178,376,58,8);g.stroke();
-
- // Mini CRT status face + crisp PAUSED title inside phosphor screen
- pcDraw(304,209,.33,now,{p:0,calm:true});
- text('PAUSED',462,208,INK,28);
-
- // Chassis screws + CRT power indicator LED
- screw(246,166,2.8);screw(654,166,2.8);screw(246,528,2.8);screw(654,528,2.8);
- g.fillStyle='#ffbe3b';g.strokeStyle=INK;g.lineWidth=1.5;
- g.beginPath();g.arc(624,250,3.5,0,7);g.fill();g.stroke();
-
- // Recessed dark mechanical keybed tray
+ g.beginPath();g.roundRect(152,214,584,46,8);g.stroke();
+ pcDraw(196,238,.27,now,{p:0,calm:true});
+ text('PAUSED',444,238,INK,28);
+ screw(138,210,2.8);screw(762,210,2.8);screw(138,412,2.8);screw(762,412,2.8);
+ // keybed
  g.fillStyle='#141e25';g.strokeStyle=INK;g.lineWidth=2.8;
- g.beginPath();g.roundRect(256,258,388,260,12);g.fill();g.stroke();
+ g.beginPath();g.roundRect(146,274,596,142,12);g.fill();g.stroke();
  g.restore();
 
  const muted=isMuted();
@@ -1540,7 +1534,6 @@ function drawPauseMenu(now){
   restart:{face:'#ffbe3b',lip:'#a86c0e',rim:'#ffe79e',text:INK,label:'Restart'},
   howto:{face:CASE_TOP,lip:CASE_LIP,rim:'#fffaf0',text:INK,label:'How to Play?'}
  };
-
  PAUSE_BTNS.forEach((b,idx)=>{
   const st=styles[b.id];
   const hov=(b.id==='sound'&&sdkMute)?false:hit(b,hover.mx,hover.my,b.w,b.h);
@@ -1551,7 +1544,7 @@ function drawPauseMenu(now){
   else if(b.id==='sound')drawMuteIcon(cx,cy,muted,1.3);
   else if(b.id==='restart')drawRestartIcon(cx,cy);
   else if(b.id==='howto')drawGuideIcon(cx,cy);
-  text(st.label,cx,b.y+82+dy,st.text,16);
+  text(st.label,cx,b.y+82+dy,st.text,17);
  });
 }
 
@@ -1567,76 +1560,68 @@ function ending(now){
  ovl(()=>endingPanel(now,s,lost,col));
 }
 function endingPanel(now,s,lost,col){
- panel(215,44,470,594,col,SLATE_TOP,SLATE_LIP,14,true);
- pcDraw(450,152,1.3,now,{p:lost?1:0,mood:lost?'dead':'win'});
- if(!lost)for(let i=0;i<6;i++){const u=(now/1200+i/6)%1;text('♥',450+(i%2?1:-1)*(95+i*7),216-u*140,`rgba(255,143,163,${1-u})`,22);}
- text(lost?"Oh no, I'm infected!":'You saved me!',450,260,col,30);
- text(lost?"Don't give up. Let's try again!":'Thank you! The viruses are gone.',450,302,'#d5e6ec',17);
- [['Waves survived',(lost?Math.max(0,G.wave-1):G.wave)+' / '+WAVES.length],['Viruses destroyed',G.kills],['Infections cleaned',G.cleaned]].forEach(([a,b],i)=>{
-  text(a,275,372+i*42,'#b8cfd8',17,false,'left');
-  text(b,625,372+i*42,'#fff',21,true,'right');
+ panel(150,190,600,300,col,SLATE_TOP,SLATE_LIP,14,true);
+ pcDraw(255,335,1.05,now,{p:lost?1:0,mood:lost?'dead':'win'});
+ if(!lost)for(let i=0;i<6;i++){const u=(now/1200+i/6)%1;text('♥',255+(i%2?1:-1)*(62+i*6),290-u*80,`rgba(255,143,163,${1-u})`,20);}
+ text(lost?"Oh no, I'm infected!":'You saved me!',540,230,col,28);
+ text(lost?"Don't give up. Let's try again!":'Thank you! The viruses are gone.',540,264,'#d5e6ec',15.5);
+ [['Waves survived',(lost?Math.max(0,G.wave-1):G.wave)+' / '+WAVES.length],['Viruses destroyed',G.kills],['Infections cleaned',G.cleaned],[G.newBest?'New best wave!':'Best wave',best+' / '+WAVES.length]].forEach(([a,b],i)=>{
+  text(a,372,304+i*26,i===3&&G.newBest?'#ffbe3b':'#b8cfd8',16,false,'left');
+  text(b,712,304+i*26,'#fff',19,true,'right');
  });
- text('Best wave',275,498,'#b8cfd8',17,false,'left');
- text(best+' / '+WAVES.length,625,498,'#fff',21,true,'right');
- if(G.newBest)text('New best!',450,526,'#ffbe3b',15);
  if(lost&&G.region>1){
-  const a=hitT(RETRY_BTN,hover.mx,hover.my,V.fs),b=hitT(NEWRUN_BTN,hover.mx,hover.my,V.fs);
+  const a=hitT(RETRY_BTN,hover.mx,hover.my,OVS),b=hitT(NEWRUN_BTN,hover.mx,hover.my,OVS);
   panel(RETRY_BTN.x,RETRY_BTN.y,RETRY_BTN.w,RETRY_BTN.h,col,'#1f6b4e','#103a2a',11,false,a);
-  text('Retry Region '+G.region,RETRY_BTN.x+RETRY_BTN.w/2,RETRY_BTN.y+26+(a?-1:0),'#fff',16);
+  text('Retry from Wave '+(REGION_END[G.region-2]+1),RETRY_BTN.x+RETRY_BTN.w/2,RETRY_BTN.y+25+(a?-1:0),'#fff',15);
   panel(NEWRUN_BTN.x,NEWRUN_BTN.y,NEWRUN_BTN.w,NEWRUN_BTN.h,'#8a969c',SLATE_TOP,SLATE_LIP,11,false,b);
-  text('New Run',NEWRUN_BTN.x+NEWRUN_BTN.w/2,NEWRUN_BTN.y+26+(b?-1:0),'#fff',16);
+  text('New Game',NEWRUN_BTN.x+NEWRUN_BTN.w/2,NEWRUN_BTN.y+25+(b?-1:0),'#fff',15);
  }else{
-  const pHov=hitT(AGAIN_PLAY,hover.mx,hover.my,V.fs);
+  const pHov=hitT(AGAIN_PLAY,hover.mx,hover.my,OVS);
   panel(AGAIN_PLAY.x,AGAIN_PLAY.y,AGAIN_PLAY.w,AGAIN_PLAY.h,col,'#1f6b4e','#103a2a',11,false,pHov);
-  text(lost?'Try Again':'Play Again',450,AGAIN_PLAY.y+26+(pHov?-1:0),'#fff',18);
+  text(lost?'Try Again':'Play Again',540,AGAIN_PLAY.y+25+(pHov?-1:0),'#fff',17);
  }
 }
 
 function drawTopHud(){
- const B=hudL(),w=V.w,hx=hover.sx,hy=hover.sy;
- g.fillStyle='#101a22';
- g.fillRect(0,0,w,HH);
- g.fillStyle='#081016';
- g.fillRect(0,HH-3,w,3);
-
- // Bits module
+ const B=hudL(),hx=hover.sx,hy=hover.sy;
+ // Bits chip (top-left)
  panel(B.bits.x,B.bits.y,B.bits.w,B.bits.h,'#45d9ff',SLATE_TOP,SLATE_LIP,10);
- chip(B.bits.x+23,B.bits.y+22,11);
- text(Math.floor(G.cycles),B.bits.x+80,B.bits.y+23,'#fff',21,true);
+ chip(B.bits.x+22,B.bits.y+22,11);
+ text(Math.floor(G.cycles),B.bits.x+71,B.bits.y+23,'#fff',20,true);
 
- // Fast-Forward button (only during active wave)
- if(G.fight&&G.screen!=='TUTORIAL'){
-  const F=B.ff,hov=hit(F,hx,hy,F.w,F.h);
-  panel(F.x,F.y,F.w,F.h,speed>1?'#ff9f38':'#45d9ff',speed>1?'#452811':SLATE_TOP,speed>1?'#261407':SLATE_LIP,10,false,hov);
-  text(speed>1?'▶▶ Fast: ON':'▶▶ Fast',F.x+F.w/2,F.y+22+(hov?-1:0),speed>1?'#ffbe3b':'#fff',14.5);
- }
-
- // Wave info module
+ // Wave info chip (next to Bits)
  const wIdx=G.fight?G.wave-1:G.wave,next=WAVES[wIdx]&&waveCounts(wIdx);
  if(next){
   const Wv=B.wave,cx0=Wv.x+Wv.w/2;
   panel(Wv.x,Wv.y,Wv.w,Wv.h,'#ff545e',SLATE_TOP,SLATE_LIP,10,true);
-  text('Wave '+(G.fight?G.wave:G.wave+1)+'/'+WAVES.length,cx0,Wv.y+13,'#fff',14);
-  const es=Object.entries(next),cw=Math.min(64,(Wv.w-16)/es.length),x0=cx0-es.length*cw/2+cw/2,tn=performance.now();
+  text('Wave '+(G.fight?G.wave:G.wave+1)+'/'+WAVES.length,cx0,Wv.y+13,'#fff',13.5);
+  const es=Object.entries(next),cw=Math.min(60,(Wv.w-14)/es.length),x0=cx0-es.length*cw/2+cw/2,tn=performance.now();
   es.forEach(([k,n],i)=>{
    const cx=x0+i*cw;
-   g.save();g.translate(cx-13,Wv.y+34);g.scale(.4,.4);foe({k,x:0,y:0,tx:0,ty:0,hp:1,max:1,wait:0},0,0,FOE[k].col,tn);g.restore();
-   text('×'+n,cx+11,Wv.y+34,'#ffb8bd',14,true);
+   g.save();g.translate(cx-12,Wv.y+33);g.scale(.38,.38);foe({k,x:0,y:0,tx:0,ty:0,hp:1,max:1,wait:0},0,0,FOE[k].col,tn);g.restore();
+   text('×'+n,cx+10,Wv.y+33,'#ffb8bd',13.5,true);
   });
  }
 
- // Icon-only Pause button
+ // Fast-Forward (top-right, during active wave)
+ if(G.fight&&G.screen!=='TUTORIAL'){
+  const F=B.ff,hov=hit(F,hx,hy,F.w,F.h);
+  panel(F.x,F.y,F.w,F.h,speed>1?'#ff9f38':'#45d9ff',speed>1?'#452811':SLATE_TOP,speed>1?'#261407':SLATE_LIP,10,false,hov);
+  text(speed>1?'▶▶ Fast: ON':'▶▶ Fast',F.x+F.w/2,F.y+22+(hov?-1:0),speed>1?'#ffbe3b':'#fff',13.5);
+ }
+
+ // Pause (top-right corner)
  if(G.screen!=='TUTORIAL'&&!G.over){
   const P=B.pause,pHov=hit(P,hx,hy,P.w,P.h);
   panel(P.x,P.y,P.w,P.h,G.screen==='PAUSE'?'#45d9ff':'#8a969c',CASE_TOP,CASE_LIP,9,false,pHov);
   drawPauseIcon(P.x+22,P.y+22+(pHov?-1:0));
  }
 
- // Tutorial skip
+ // Tutorial skip (small)
  if(G.screen==='TUTORIAL'){
   const K=B.skip,sHov=hit(K,hx,hy,K.w,K.h);
   panel(K.x,K.y,K.w,K.h,'#ffbe3b',CASE_TOP,CASE_LIP,9,false,sHov);
-  text('Skip',K.x+K.w/2,K.y+22+(sHov?-1:0),INK,14.5);
+  text('Skip',K.x+K.w/2,K.y+K.h/2+(sHov?-1:0),INK,14);
  }
 }
 
@@ -1718,8 +1703,8 @@ function draw(now){
   server(x,y,now);
   if(!G.fight&&G.screen==='PLAY'&&x===PORTS[0][0]&&y===PORTS[0][1]){
    const tx=x<10?px(x)+32:px(x)-32;
-   panel(tx-48,py(y)-64,96,26,'#ff545e',SLATE_TOP,SLATE_LIP,7);
-   text('Tap to start',tx,py(y)-51,'#fff',12);
+   panel(tx-48,py(y)+40,96,26,'#ff545e',SLATE_TOP,SLATE_LIP,7);
+   text('Tap to start',tx,py(y)+53,'#fff',12);
   }
  }
  if(G.newPort!=null&&!G.fight&&G.screen==='PLAY'){
@@ -1867,6 +1852,39 @@ if(G.screen==='TUTORIAL'&&!G.fight&&!tutPlan().done){
  }
  draw(now);requestAnimationFrame(loop);
 }
+
+// ---- Mobile helpers (test fullscreen button + landscape notice): never shown on CrazyGames ----
+let fsBtn=null,rotEl=null;
+function uiMobile(){
+ try{
+  const off=!cgEnv||cgEnv==='crazygames',coarse=window.matchMedia&&matchMedia('(pointer:coarse)').matches;
+  const de=document.documentElement,canFs=!!(de.requestFullscreen||de.webkitRequestFullscreen);
+  const isFs=!!(document.fullscreenElement||document.webkitFullscreenElement);
+  if(!fsBtn){
+   fsBtn=document.createElement('button');fsBtn.setAttribute('aria-label','Fullscreen');
+   fsBtn.style.cssText='position:fixed;right:8px;bottom:8px;width:40px;height:40px;padding:0;border:2px solid #45d9ff;border-radius:10px;background:rgba(16,26,34,.7);display:none;z-index:5;touch-action:manipulation';
+   fsBtn.innerHTML='<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#45d9ff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>';
+   fsBtn.onclick=async()=>{
+    try{await (de.requestFullscreen?de.requestFullscreen({navigationUI:'hide'}):de.webkitRequestFullscreen());}catch(e){}
+    try{await screen.orientation.lock('landscape');}catch(e){}
+    uiMobile();
+   };
+   document.body.appendChild(fsBtn);
+   rotEl=document.createElement('div');
+   rotEl.style.cssText='position:fixed;inset:0;display:none;z-index:10;background:#101820;color:#f2f7fa;font-family:"Plus Jakarta Sans",system-ui,sans-serif;text-align:center;align-items:center;justify-content:center;flex-direction:column;padding:24px';
+   rotEl.innerHTML='<svg viewBox="0 0 64 64" width="84" height="84" fill="none" stroke="#45d9ff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><rect x="20" y="8" width="24" height="48" rx="5"/><path d="M28 50h8"/><path d="M50 22c5 3 8 6 8 10M52 14l-2 8 8 0"/></svg><div style="font-size:21px;font-weight:700;margin-top:14px">Please turn your phone sideways!</div><div style="font-size:15px;color:#b8cfd8;margin-top:6px">I need more room. This game is played in landscape.</div>';
+   document.body.appendChild(rotEl);
+  }
+  fsBtn.style.display=(!off&&coarse&&canFs&&!isFs)?'block':'none';
+  const portrait=window.innerHeight>window.innerWidth;
+  const showRot=!off&&coarse&&portrait;
+  rotEl.style.display=showRot?'flex':'none';
+  if(showRot&&G&&G.screen==='PLAY'&&!G.over)pauseGame();
+ }catch(e){}
+}
+window.addEventListener('resize',uiMobile);
+document.addEventListener('fullscreenchange',uiMobile);
+document.addEventListener('webkitfullscreenchange',uiMobile);
 
 initCrazyGames();
 let rawRun='';try{rawRun=localStorage.getItem('sti-run')||'';}catch(e){}
