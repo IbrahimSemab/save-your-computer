@@ -5,7 +5,8 @@ const LASER_OFF=[[0],[-6.5,6.5],[-10,0,10]]; // one emitter per beam: level 1/2/
 const TOW={
  wall:{name:'Wall',cost:5,clean:3,hp:90,col:'#849ca8'},
  scan:{name:'Laser',cost:25,clean:12,hp:60,col:'#45d9ff',range:2.8,dmg:8,cd:.4},
- blast:{name:'Blaster',cost:60,clean:20,hp:70,col:'#ff9f38',range:2.5,dmg:28,cd:1.5,splash:1.1,slow:2}
+ blast:{name:'Blaster',cost:60,clean:20,hp:70,col:'#ff9f38',range:2.5,dmg:28,cd:1.5,splash:1.1,slow:2},
+ cleaner:{name:'Cleaner',cost:120,clean:40,hp:60,col:'#4de89d',aura:2,ccd:4}
 };
 const FOE={
  bug:{hp:28,sp:1.5,dps:6,wall:12,pay:4,hit:5,col:'#ff545e',r:11},
@@ -14,12 +15,12 @@ const FOE={
  glitch:{hp:14,sp:3,dps:4,wall:4,pay:3,hit:4,col:'#5ff0ff',r:8}
 };
 const WAVES=[
- {bug:7},
- {bug:14},
- {bug:12,worm:3,glitch:4},
- {bug:14,brute:2,glitch:5},
- {bug:16,worm:5,brute:2,glitch:6},
- {bug:20,worm:6,brute:4,glitch:8},
+ {bug:6},
+ {bug:10},
+ {bug:12,worm:2},
+ {bug:12,worm:3,glitch:3},
+ {bug:14,worm:4,brute:1,glitch:4},
+ {bug:20,worm:6,brute:3,glitch:7},
  {bug:28,worm:9,brute:5,glitch:9},
  {bug:34,worm:12,brute:8,glitch:12},
  {bug:36,worm:14,brute:8,glitch:12},
@@ -29,7 +30,7 @@ const WAVES=[
 ];
 // Tunables: checkpoint recovery, Glitch boot-up and spawn rhythm
 const CP_HEAL=.5,CP_PC_FLOOR=60,GLITCH_BOOT=[1,2],SPAWN={gap:[.15,.85],pause:[1.2,2],group:[4,8],burst:[.12,.22]};
-const TOUGH=[1,1.15,1.3,1.5,1.7,1.95,2.2,2.5,2.85,3.2,3.6,4];
+const TOUGH=[1,1.08,1.18,1.32,1.5,1.8,2.2,2.5,2.85,3.2,3.6,4];
 
 // Theme constants: Chunky Retro-Hardware Toybox
 const INK='#081219';
@@ -426,6 +427,7 @@ function spend(n,x,y){if(!n)return;G.cycles-=n;flow(x,y,true,Math.min(8,Math.cei
 function earn(n,x,y,count=Math.min(8,Math.ceil(n/4))){G.cycles+=n;flow(x,y,false,count);say(x,y,'+'+n,'#45d9ff');}
 const lvl=t=>t.lv||1;
 const maxHp=t=>Math.round(TOW[t.k].hp*(1+(t.k==='wall'?.5:.25)*(lvl(t)-1)));
+const cleanR=t=>TOW.cleaner.aura+.5*(lvl(t)-1),cleanCd=t=>TOW.cleaner.ccd*(1-.2*(lvl(t)-1)); // radius in tiles, seconds between cleans
 const dmgOf=t=>TOW[t.k].dmg*(1+.25*(lvl(t)-1));
 const slowOf=t=>(TOW[t.k].slow||0)+(lvl(t)>=3?1:0);
 const upCost=t=>lvl(t)>=3?0:Math.round(TOW[t.k].cost*(lvl(t)===1?1:1.5));
@@ -490,7 +492,7 @@ function adapt(){
  if(loss<=0&&G.lostT===0)d+=.06;
  if(G.cycles>=150)d+=.04;
  if(loss>=25||G.lostT>=3)d-=.08;
- G.pressure=clampN((G.pressure||1)+d,.75,1.3);
+ G.pressure=clampN((G.pressure||1)+d,G.wave<=5?.65:.75,1.3);
 }
 function spawnGap(k){
  const r=(a,b)=>a+Math.random()*(b-a);
@@ -562,6 +564,13 @@ function update(dt){
   const T=TOW[t.k];t.cd-=dt;t.hit-=dt;
   if(t.sick){
    if(victim(t)){t.spread+=dt/6;if(t.spread>=1){infect(victim(t));t.spread=0;}}
+  }
+  if(T.aura&&!t.sick){
+   if(t.cd<=0){
+    const R=cleanR(t),s=[...G.t.values()].filter(o=>o.sick&&o!==t&&dist(o,t)<=R).sort((a,b)=>dist(a,t)-dist(b,t))[0];
+    if(s){s.sick=false;s.spread=0;G.cleaned++;burst(s.x,s.y,'#4de89d',16);G.fx.push({line:[t.x,t.y,s.x,s.y],col:'#4de89d',life:.3});sfx('clean');t.shotAt=performance.now();t.cd=cleanCd(t);}
+   }
+   continue;
   }
   if(!T.range||t.cd>0)continue;
   const pool=t.sick?[...G.t.values()].filter(o=>!o.sick):G.foes.filter(e=>e.hp>0&&!(e.boot>0));
@@ -1181,6 +1190,16 @@ function icon(k,x,y,col,z=1,aim=-1.57,recoil=0,charge=0,lv=1){
   circle(6-recoil*3,0,6.5,L>=3?'#ff5a3a':L===2?'#ffe08a':'#fff',true);g.shadowBlur=0;
   circle(6-recoil*3,0,3.6,INK,true);circle(7.5-recoil*3,-1.5,1.4,'#fff',true);
   if(recoil>.6)for(const o of offs)circle(len+7,o,5,'#fff7a8',true);
+ }else if(k==='cleaner'){
+  const tn=performance.now()/1000,body=L>=3?'#2fbf7a':L===2?'#43d98f':col,under=L>=3?'#14543a':'#208c57';
+  if(L>=3){g.strokeStyle='#b8ffe0';g.lineWidth=2.4;g.setLineDash([6,6]);g.lineDashOffset=-tn*22;g.beginPath();g.arc(0,2,31,0,7);g.stroke();g.setLineDash([]);}
+  box(-22,-14,44,42,10,under);
+  box(-22,-18,44,42,10,body);
+  g.fillStyle='rgba(255,255,255,0.28)';g.fillRect(-16,-16,32,3);
+  if(L>=2)for(const rx of [-16,16]){g.fillStyle='#ffd45a';g.beginPath();g.arc(rx,-10,2.2,0,7);g.arc(rx,18,2.2,0,7);g.fill();}
+  g.fillStyle='#fff';g.strokeStyle=INK;g.lineWidth=2;g.beginPath();g.roundRect(-4.5,-12,9,28,2);g.roundRect(-14,-2.5,28,9,2);g.fill();g.stroke();
+  g.strokeStyle=INK;g.lineWidth=2.6;g.beginPath();g.moveTo(0,-18);g.lineTo(0,-28);g.stroke();
+  circle(0,-31,4.5+charge*2+(L>=2?1:0),L>=2?'#ffd45a':'#fff',true);g.lineWidth=2;circle(0,-31,4.5+charge*2+(L>=2?1:0),INK);
  }else{
   const bw=L>=2?52:44,bcol=L>=3?'#4a2020':'#75523b',bdark=L>=3?'#2a1212':'#4a3222';
   box(-bw/2,4,bw,20,8,bdark);
@@ -1662,8 +1681,8 @@ function draw(now){
    g.moveTo(x0+len,y1);g.lineTo(x0,y1);g.lineTo(x0,y1-len);
    g.stroke();
    const ht=at(hx,hy);
-   if(ht&&TOW[ht.k].range&&!G.menu){
-    const boost=besideWall(ht),r=(TOW[ht.k].range+(boost?.5:0))*S;
+   if(ht&&(TOW[ht.k].range||TOW[ht.k].aura)&&!G.menu){
+    const boost=ht.k!=='cleaner'&&besideWall(ht),r=(ht.k==='cleaner'?cleanR(ht):TOW[ht.k].range+(boost?.5:0))*S;
     circle(px(ht.x),py(ht.y),r,'rgba(235,228,213,0.06)',true);
     g.lineWidth=1.5;circle(px(ht.x),py(ht.y),r,'rgba(235,228,213,0.28)');
    }
@@ -1766,8 +1785,8 @@ function draw(now){
    g.stroke();
   }
   const t=at(G.menu.x,G.menu.y);
-  if(t&&TOW[t.k].range){
-   const boost=besideWall(t),r=(TOW[t.k].range+(boost?.5:0))*S,x=px(t.x),y=py(t.y);
+  if(t&&(TOW[t.k].range||TOW[t.k].aura)){
+   const boost=t.k!=='cleaner'&&besideWall(t),r=(t.k==='cleaner'?cleanR(t):TOW[t.k].range+(boost?.5:0))*S,x=px(t.x),y=py(t.y);
    circle(x,y,r,boost?'#ffbe3b1a':'#ffffff10',true);
    g.lineWidth=2.5;circle(x,y,r,boost?'#ffbe3b':'#eae4d599');
    if(boost)text('+Range',x+(t.x>11?-92:92),y,'#ffbe3b',13);
