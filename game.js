@@ -1,9 +1,10 @@
 const W=21,H=11,S=60,HUD_H=64,BW=W*S,BH=HUD_H+H*S,cv=document.getElementById('c'),g=cv.getContext('2d');
 const D=[[1,0],[-1,0],[0,1],[0,-1]],PCX=10.5,PCY=4.5,PCT=[[10,4],[11,4],[10,5],[11,5]],PORTS=[[3,2],[17,8],[0,8],[20,2]],UOFF=(W*S-900)/2,REGION_END=[4,8];
 const inPC=(x,y)=>x>=10&&x<=11&&y>=4&&y<=5;
+const LASER_OFF=[[0],[-6.5,6.5],[-10,0,10]]; // one emitter per beam: level 1/2/3 = 1/2/3 beams
 const TOW={
  wall:{name:'Wall',cost:5,clean:3,hp:90,col:'#849ca8'},
- scan:{name:'Gun',cost:25,clean:12,hp:60,col:'#45d9ff',range:2.8,dmg:8,cd:.4},
+ scan:{name:'Laser',cost:25,clean:12,hp:60,col:'#45d9ff',range:2.8,dmg:8,cd:.4},
  blast:{name:'Blaster',cost:60,clean:20,hp:70,col:'#ff9f38',range:2.5,dmg:28,cd:1.5,splash:1.1,slow:2}
 };
 const FOE={
@@ -389,7 +390,7 @@ function skipTutorial(){
 }
 function pauseGame(){
  if(G.screen!=='PLAY'||G.over)return;
- G.screen='PAUSE';
+ G.screen='PAUSE';G.help=0;
  G.menu=null;
  pauseFocus=-1;
  sdkGameplayStop();
@@ -568,6 +569,10 @@ function update(dt){
   if(!target)continue;
   t.cd=T.cd;t.aim=Math.atan2(target.y-t.y,target.x-t.x);t.shotAt=performance.now();
   if(T.splash&&!t.sick){const b={x:target.x,y:target.y};G.fx.push({shell:true,a:{x:t.x,y:t.y},b,age:0,life:.18},{ring:T.splash,x:b.x,y:b.y,age:-.18,life:.48});}
+  else if(t.k==='scan'){
+   const a=t.aim,tip=(lvl(t)>=3?28:lvl(t)===2?25:23)/S;
+   for(const o of LASER_OFF[Math.min(3,lvl(t))-1])G.fx.push({line:[t.x+Math.cos(a)*tip-Math.sin(a)*o/S,t.y+.03+Math.sin(a)*tip+Math.cos(a)*o/S,target.x,target.y],col:t.sick?'#ff47c8':T.col,life:.1});
+  }
   else G.fx.push({line:[t.x,t.y,target.x,target.y],col:t.sick?'#ff47c8':T.col,life:.1});
   sfx(T.splash?'blast':'gun');
   if(t.sick){target.hp-=dmgOf(t);target.hit=.1;if(target.hp<=0)remove(target,'#ff47c8');}
@@ -592,7 +597,7 @@ const besideWall=t=>D.some(([a,b])=>inside(t.x+a,t.y+b)&&at(t.x+a,t.y+b)?.k==='w
 function options(){
  const m=G.menu;if(!m)return [];
  const t=at(m.x,m.y);
- const list=!t?Object.entries(TOW).map(([k,T])=>({label:T.name,sub:T.cost,k,col:T.col,go:()=>build(k,m.x,m.y)}))
+ let list=!t?Object.entries(TOW).map(([k,T])=>({label:T.name,sub:T.cost,k,col:T.col,go:()=>build(k,m.x,m.y)}))
   :t.sick?[{label:'Delete',sub:'free',col:'#ff545e',go:()=>remove(t,'#ff545e')}]
   :[...(G.screen==='TUTORIAL'?[]:[lvl(t)>=3?{label:'Max',sub:'Level 3',col:'#8a969c',go:()=>{}}
      :G.fight?{label:'Upgrade',sub:'After wave',col:'#8a969c',go:()=>upgrade(t)}
@@ -602,8 +607,9 @@ function options(){
      if(G.cycles<c){say(t.x,t.y,'Not enough Bits','#ff545e');return sfx('error');}
      spend(c,t.x,t.y);t.hp=maxHp(t);burst(t.x,t.y,'#4de89d',14);sfx('repair');}}]:[]),
    {label:'Sell',sub:'+'+refund(t),col:'#ffbe3b',go:()=>{earn(refund(t),t.x,t.y);remove(t,'#ffbe3b','sell');}}];
+ if(G.screen==='TUTORIAL'){const P=tutPlan();if(!t&&P.k)list=list.filter(o=>o.k===P.k);}
  const M=menuScale(),gap=86*M;
- const vx0=Math.max(0,-V.ox/V.s)+8,vx1=Math.min(BW,(V.w-V.ox)/V.s)-4,vy0=Math.max(HUD_H,(HH-V.oy)/V.s)+4,vy1=Math.min(BH,(V.h-V.oy)/V.s)-4;
+ const vx0=Math.max(0,-V.ox/V.s)+8,vx1=Math.min(BW,(V.w-V.ox)/V.s)-4,vy0=Math.max(HUD_H,(54-V.oy)/V.s)+4,vy1=Math.min(BH,(V.h-V.oy)/V.s)-4;
  const left=Math.max(vx0,Math.min(vx1-list.length*gap,px(m.x)-list.length*gap/2));
  const top0=t&&t.sick&&m.y&&m.y<H-1?HUD_H+(m.y+1)*S+6:m.y>1?HUD_H+m.y*S-68*M-6:HUD_H+(m.y+1)*S+6;
  const top=Math.max(vy0,Math.min(vy1-68*M,top0));
@@ -648,7 +654,7 @@ function activatePauseAction(id){
  if(id==='resume'){resumeGame();}
  else if(id==='sound'){toggleMute();}
  else if(id==='restart'){newRun();sfx('click');}
- else if(id==='howto'){enterTutorial();sfx('click');}
+ else if(id==='howto'){G.help=1;sfx('click');}
 }
 
 function clean({t,cost}){
@@ -811,6 +817,7 @@ function handleTap(ev){
 
  // Pause Menu interactions
  if(G.screen==='PAUSE'){
+  if(G.help){G.help=0;sfx('click');return;}
   if(hit(HB.pause,sx,sy,HB.pause.w,HB.pause.h)){resumeGame();return;}
   for(const b of PAUSE_BTNS){
    if(hit(b,ux,uy,b.w,b.h)){activatePauseAction(b.id);return;}
@@ -850,13 +857,12 @@ function handleTap(ev){
   const cr=Math.max(30,24/V.s),c=cleanButtons().find(c=>Math.hypot(mx-c.x,my-c.y-4)<=cr);
   if(c)return clean(c);
  }
- if(hit(HB.bits,sx,sy,HB.bits.w,HB.bits.h)||(WAVES[G.fight?G.wave-1:G.wave]&&hit(HB.wave,sx,sy,HB.wave.w,HB.wave.h))){G.menu=null;return;}
  if(G.freeze)return;
  const o=options().find(o=>hit(o,mx,my,80*o.sc,68*o.sc));
  if(o){o.go();G.menu=null;return;}
  if(G.fight&&G.screen==='PLAY'&&hit(HB.ff,sx,sy,HB.ff.w,HB.ff.h)){speed=3-speed;return sfx('speed',speed>1);}
 
- if(sy<HH){G.menu=null;return;}
+ if(hit(HB.bits,sx,sy,HB.bits.w,HB.bits.h)||(WAVES[G.fight?G.wave-1:G.wave]&&hit(HB.wave,sx,sy,HB.wave.w,HB.wave.h))){G.menu=null;return;}
  const x=Math.floor(mx/S),y=Math.floor((my-HUD_H)/S);
  if(!inside(x,y)){G.menu=null;return;}
 
@@ -867,6 +873,7 @@ function handleTap(ev){
   return;
  }
  if(inPC(x,y)){G.menu=null;pcTap();return;}
+ if(G.screen==='TUTORIAL'){const P=tutPlan();if(!P.done&&(x!==P.at[0]||y!==P.at[1])){G.menu=null;return;}}
  const busy=G.foes.some(e=>(Math.round(e.x)===x&&Math.round(e.y)===y)||(e.tx===x&&e.ty===y));
  if(busy||(G.fight&&!at(x,y))){G.menu=null;return;}
  if(G.menu&&G.menu.x===x&&G.menu.y===y){G.menu=null;sfx('click');return;}
@@ -876,6 +883,7 @@ function handleTap(ev){
 window.addEventListener('keydown',e=>{
  const k=e.key.toLowerCase();
  if(G.screen==='PAUSE'){
+  if(G.help){if(k==='escape'||k==='p'||k==='enter'||k===' '){e.preventDefault();G.help=0;}return;}
   if(k==='escape'||k==='p'){e.preventDefault();resumeGame();return;}
   if(k==='m'){toggleMute();return;}
   if(k==='arrowright'||k==='arrowdown'||k==='tab'){
@@ -963,7 +971,7 @@ let OVX=0,OVS=1;
 let CT=null;
 // Overlays are laid out in a fixed 900-wide design space, then scaled to real screen pixels per overlay
 const OVB={pause:{cx:450,cy:312,w:670,h:250},end:{cx:450,cy:340,w:620,h:320},
- tut:{cx:440,by:704,w:850,h:84,bottom:true,max:1.5},frz:{cx:450,ty:70,w:780,h:80,top:true,max:1.5}};
+ tut:{cx:408,by:704,w:770,h:96,bottom:true,max:1.5},frz:{cx:450,ty:70,w:780,h:80,top:true,max:1.5}};
 function ovGeo(){
  const k=G.over?'end':G.screen==='PAUSE'?'pause':G.screen==='TUTORIAL'?'tut':(G.freeze&&G.screen==='PLAY')?'frz':null;
  if(!k)return null;
@@ -1165,14 +1173,14 @@ function icon(k,x,y,col,z=1,aim=-1.57,recoil=0,charge=0,lv=1){
   for(const a of [-2.4,-.7,.7,2.4]){g.fillStyle='#96b2bf';g.beginPath();g.arc(Math.cos(a)*15,2+Math.sin(a)*15,1.8,0,7);g.fill();}
   shield(0,17.5,.9);
   g.rotate(aim);
-  const bars=L>=3?[[-13,11],[2,11]]:L===2?[[-12,6],[-4,6],[4,6]]:[[-9,7],[2,7]],len=L>=3?28:23;
-  for(const [b,h] of bars){box(4-recoil*7,b,len,h,3,L>=3?'#9aa7b0':'#dceaf0');g.fillStyle=L>=3?'#ff6b3a':'#688999';g.fillRect(len-2-recoil*7,b+1,4,h-2);}
+  const offs=LASER_OFF[Math.min(3,Math.max(1,L))-1],bh=L>=3?7:L===2?8:9,len=L>=3?28:L===2?25:23;
+  for(const o of offs){const b=o-bh/2;box(4-recoil*7,b,len,bh,3,L>=3?'#9aa7b0':'#dceaf0');g.fillStyle=L>=3?'#ff6b3a':'#688999';g.fillRect(len-2-recoil*7,b+1,4,bh-2);}
   ball(-recoil*3,0,L>=3?16:14,L>=3?'#2f3744':col);
   g.strokeStyle='rgba(255,255,255,0.45)';g.lineWidth=2;g.beginPath();g.arc(-recoil*3,0,10.5,-2.5,-.7);g.stroke();
   if(L>=3){g.shadowColor='#ff5a3a';g.shadowBlur=12;}
   circle(6-recoil*3,0,6.5,L>=3?'#ff5a3a':L===2?'#ffe08a':'#fff',true);g.shadowBlur=0;
   circle(6-recoil*3,0,3.6,INK,true);circle(7.5-recoil*3,-1.5,1.4,'#fff',true);
-  if(recoil>.6){circle(len+7,-5,6,'#fff7a8',true);circle(len+7,6,6,'#fff7a8',true);}
+  if(recoil>.6)for(const o of offs)circle(len+7,o,5,'#fff7a8',true);
  }else{
   const bw=L>=2?52:44,bcol=L>=3?'#4a2020':'#75523b',bdark=L>=3?'#2a1212':'#4a3222';
   box(-bw/2,4,bw,20,8,bdark);
@@ -1187,7 +1195,7 @@ function icon(k,x,y,col,z=1,aim=-1.57,recoil=0,charge=0,lv=1){
   g.fillStyle='rgba(255,255,255,0.28)';g.fillRect(-w2/2+3,-20,4,22);
   if(L>=2){g.fillStyle=L>=3?'#2a1212':'#ffd45a';g.fillRect(-w2/2,-14,w2,3);g.fillRect(-w2/2,-4,w2,3);}
   box(-w2/2-3,-28,w2+6,10,4,L>=3?'#20242b':'#424954');
-  if(L<3)text('01',0,-9,'#613200',10.5,true);
+  if(L<3){g.strokeStyle='#613200';g.lineWidth=2.6;g.lineCap='round';g.lineJoin='round';g.beginPath();g.moveTo(-6,-14);g.lineTo(0,-9);g.lineTo(6,-14);g.moveTo(-6,-8);g.lineTo(0,-3);g.lineTo(6,-8);g.stroke();}
   else{g.shadowColor='#ffdd55';g.shadowBlur=14;circle(0,-8,5,'#ffdd55',true);g.shadowBlur=0;}
   circle(0,-23,4+charge*5,`rgba(255,244,160,${.3+charge*.7})`,true);
   ball(0,4,9,body);
@@ -1410,30 +1418,12 @@ function drawPaths(now,bright=false){
 }
 
 // Character-led tutorial across all steps (no currency explanation step)
-// The tutorial reads the board each frame, so any build order works and nothing can stall.
+// Forced tutorial: Laser at a fixed tile, then a Wall in front of it (the Wall is the infection bait).
 function tutPlan(){
- const all=[...G.t.values()].filter(t=>!t.sick),sh=all.filter(t=>TOW[t.k].range),walls=all.filter(t=>t.k==='wall');
- const dd=field(0),onPath=new Set();
- {let q=PORTS[0],f=field(FOE.bug.wall);
-  for(let i=0;i<40&&!inPC(q[0],q[1]);i++){onPath.add(q[0]+q[1]*W);const n=step(q[0],q[1],f,FOE.bug.wall);if(!n)break;q=n;}}
- const free=(a,b)=>inside(a,b)&&!at(a,b)&&!PORTS.some(o=>o[0]===a&&o[1]===b)&&!inPC(a,b);
- const nb=t=>D.map(([a,b])=>[t.x+a,t.y+b]).filter(([a,b])=>free(a,b));
- const pick=(list,front)=>{const sc=([a,b])=>front?(onPath.has(a+b*W)?100:0)+dd[a+b*W]:-dd[a+b*W];return list.sort((u,v)=>sc(v)-sc(u))[0];};
- if(sh.length){
-  const near=(a,b)=>Math.abs(a.x-b.x)+Math.abs(a.y-b.y)===1;
-  const w=walls.find(w=>sh.some(t=>near(t,w)));
-  if(w){
-   const t=sh.find(t=>near(t,w)),front=dd[w.x+w.y*W]>dd[t.x+t.y*W];
-   return {done:true,at:PORTS[0],msg:[front?"You're doing great! Tap the server to begin.":'Walls work best in front. Tap the server to begin!']};
-  }
-  const spot=pick(nb(sh[0]),true)||[sh[0].x,sh[0].y];
-  return {at:spot,msg:[walls.length?'Place the Wall right next to your defense.':'Add a Wall in front. It shields my defense and boosts its range!']};
- }
- if(walls.length){
-  const spot=pick(nb(walls[0]),false)||[walls[0].x,walls[0].y];
-  return {at:spot,msg:['Good thinking! Now add a defense right behind it.']};
- }
- return {at:[5,3],msg:['Viruses sneak in from that server.','Tap here and build a defense to protect me!'],first:true};
+ const L=[6,3],Wl=[5,3],has=(k,p)=>at(p[0],p[1])?.k===k;
+ if(!has('scan',L))return {at:L,k:'scan',msg:['Tap the glowing tile and build a Laser to protect me!']};
+ if(!has('wall',Wl))return {at:Wl,k:'wall',msg:['Now add a Wall in front. It takes the infection, not your Laser!']};
+ return {done:true,at:PORTS[0],msg:['Perfect! Tap the red server to start the first wave.']};
 }
 
 function drawTutorial(now){
@@ -1448,15 +1438,9 @@ function drawTutorial(now){
   g.restore();
  }
  ovl(()=>{
- pcDraw(62,658,.46,now,{p:0,calm:true});
- if(P.msg.length>1){
-  panel(112,626,742,72,'#4de89d',SLATE_TOP,SLATE_LIP,12,false);
-  text(P.msg[0],134,650,'#f2f7fa',15.5,false,'left');
-  text(P.msg[1],134,674,'#b8cfd8',14.5,false,'left');
- }else{
-  panel(112,636,640,46,'#4de89d',SLATE_TOP,SLATE_LIP,10);
-  text(P.msg[0],432,659,'#f2f7fa',15.5);
- }
+ pcDraw(62,652,.66,now,{p:0,calm:true});
+ panel(116,634,640,50,'#4de89d',SLATE_TOP,SLATE_LIP,12,false);
+ text(P.msg[0],436,659,'#f2f7fa',16);
  });
 }
 
@@ -1487,7 +1471,32 @@ function drawKeycap(b,face,lip,rim,hov,foc){
  return dy;
 }
 
+function wrapLines(str,n){const out=[];let cur='';for(const w of str.split(' ')){if((cur+' '+w).trim().length>n){out.push(cur);cur=w;}else cur=(cur+' '+w).trim();}if(cur)out.push(cur);return out;}
+function drawHelp(now){
+ fullRect('rgba(5,10,14,0.74)');
+ panel(126,196,648,236,'#45d9ff',SLATE_TOP,SLATE_LIP,16,true);
+ text('How to Play',450,224,'#fff',21);
+ const cards=[
+  ['Build','Tap a tile to place a defense. Bits pay for it!','scan'],
+  ['Wall first','A Wall in front takes the infection for you.','wall'],
+  ['Clean up','Tap a sick defense to clean it, fast!','sick'],
+  ['Go!','Tap the red server to start a wave. Keep me safe!','bug']];
+ cards.forEach(([ti,bd,ic],i)=>{
+  const x=148+i*154,cx=x+71;
+  panel(x,246,142,132,'#3a4f5e',SLATE_TOP,SLATE_LIP,10);
+  if(ic==='bug'){g.save();g.translate(cx,282);g.scale(.85,.85);foe({k:'bug',x:0,y:0,tx:0,ty:0,hp:1,max:1,wait:0,boot:0},0,0,FOE.bug.col,now);g.restore();}
+  else if(ic==='sick'){icon('scan',cx,282,'#ff47c8',.75,0,0,1,1);text('✕',cx,282,'#fff',18);}
+  else icon(ic,cx,282,TOW[ic].col,.75,0,0,1,1);
+  text(ti,cx,318,'#4de89d',15);
+  wrapLines(bd,21).slice(0,3).forEach((l,j)=>text(l,cx,336+j*14,'#d5e6ec',12));
+ });
+ const bk={x:370,y:388,w:160,h:34},hv=hit(bk,hover.mx,hover.my,bk.w,bk.h);
+ panel(bk.x,bk.y,bk.w,bk.h,'#4de89d','#1f6b4e','#103a2a',10,false,hv);
+ text('Got it!',450,bk.y+17,'#fff',15);
+}
+
 function drawPauseMenu(now){
+ if(G.help)return drawHelp(now);
  fullRect('rgba(5,10,14,0.74)');
  g.save();
  g.fillStyle='rgba(4,10,14,0.56)';
@@ -1620,7 +1629,7 @@ function drawTopHud(){
  // Tutorial skip (small)
  if(G.screen==='TUTORIAL'){
   const K=B.skip,sHov=hit(K,hx,hy,K.w,K.h);
-  panel(K.x,K.y,K.w,K.h,'#ffbe3b',CASE_TOP,CASE_LIP,9,false,sHov);
+  panel(K.x,K.y,K.w,K.h,'#ffbe3b','#ffd45a','#a86c0e',9,false,sHov);
   text('Skip',K.x+K.w/2,K.y+K.h/2+(sHov?-1:0),INK,14);
  }
 }
@@ -1725,7 +1734,7 @@ function draw(now){
    if(k<1){
     const sx=px(f.a.x+(f.b.x-f.a.x)*k),sy=py(f.a.y+(f.b.y-f.a.y)*k)-Math.sin(k*3.14)*45;
     g.save();g.shadowColor='#ff9f38';g.shadowBlur=14;circle(sx,sy,9,'#ff9f38',true);g.restore();
-    text('01',sx,sy,'#522900',9,true);
+    circle(sx-2.5,sy-2.5,3,'#ffe3b0',true);
    }
   }
   else if(f.ring){if(f.age>=0){g.lineWidth=5*f.life/.3;circle(px(f.x),py(f.y),f.ring*S*Math.min(1,f.age/.3),'#ff9f38');g.lineWidth=3;}}
